@@ -714,6 +714,101 @@ class GenerateReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "size limit"):
             generate_report.decompress_gzip(compressed, limit=16)
 
+    def test_fetch_url_handles_gzip_errors_magic_bytes_and_size_cap(self):
+        import gzip
+        from unittest.mock import MagicMock
+
+        xml = b'<?xml version="1.0"?><rss><channel><item><title>AI</title></item></channel></rss>'
+        compressed = gzip.compress(xml)
+
+        def make_response(payload: bytes, encoding: str = ""):
+            resp = MagicMock()
+            resp.status = 200
+            resp.geturl.return_value = "https://example.com/feed.xml"
+            resp.read.return_value = payload
+            resp.headers.get.return_value = encoding
+            resp.headers.get_content_charset.return_value = "utf-8"
+            resp.__enter__.return_value = resp
+            return resp
+
+        # Valid gzip via magic bytes even without Content-Encoding header.
+        with patch.object(
+            generate_report.urllib.request,
+            "urlopen",
+            return_value=make_response(compressed, ""),
+        ):
+            _, _, body = generate_report.fetch_url("https://example.com/feed.xml")
+        self.assertIn("<title>AI</title>", body)
+
+        # Corrupt gzip with Content-Encoding: gzip raises ValueError so collect_items skips it.
+        source = Source("BadGzip", "https://example.com", "https://example.com/feed", 3)
+        for bad_payload in (
+            b"not gzip",
+            compressed[:14],
+            compressed[:-4] + b"\xff\xff\xff\xff",
+        ):
+            with patch.object(
+                generate_report.urllib.request,
+                "urlopen",
+                return_value=make_response(bad_payload, "gzip"),
+            ):
+                items, diagnostics = generate_report.collect_items([source], NOW)
+            self.assertEqual(items, [])
+            self.assertEqual(diagnostics, [("BadGzip", "Invalid gzip response.")])
+
+    def test_parse_dated_html_edge_cases(self):
+        source = Source(
+            "Lab",
+            "https://example.com",
+            "https://example.com/news",
+            4,
+            format="dated_html",
+        )
+        content = """
+        <article>
+          <time datetime="2026-09-21T15:30:00Z">Sep 21, 2026</time>
+          <ul><li>Unclosed tag</ul>
+          <h3><a href="/news/iso-time">ISO timestamp card</a></h3>
+        </article>
+        <ul>
+          <li><time>Oct 1, 2026</time><h3><a href="/news/implicit-1">Implicit one</a></h3>
+          <li><time>Oct 2, 2026</time><span class="card-title"><span>Badge</span> Nested title</span><a href="/news/implicit-2">Read</a>
+        </ul>
+        <article>
+          <time>Oct 3, 2026</time>
+          <h3><a href="#section">Fragment ignored</a></h3>
+        </article>
+        <a href="/news/wrapped">
+          <article><time>Oct 4, 2026</time><h3>Wrapped once</h3></article>
+        </a>
+        """
+        items = parse_source(content, source)
+        self.assertEqual(
+            [(item.title, item.url, item.published) for item in items],
+            [
+                (
+                    "ISO timestamp card",
+                    "/news/iso-time",
+                    dt.datetime(2026, 9, 21, 15, 30, tzinfo=dt.timezone.utc),
+                ),
+                (
+                    "Implicit one",
+                    "/news/implicit-1",
+                    dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc),
+                ),
+                (
+                    "Badge Nested title",
+                    "/news/implicit-2",
+                    dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc),
+                ),
+                (
+                    "Wrapped once",
+                    "/news/wrapped",
+                    dt.datetime(2026, 10, 4, tzinfo=dt.timezone.utc),
+                ),
+            ],
+        )
+
     def test_canonicalize_url_removes_tracking_and_fragments(self):
         url = "HTTPS://Example.com/story/?utm_source=x&keep=1#comments"
         self.assertEqual(canonicalize_url(url), "https://example.com/story?keep=1")

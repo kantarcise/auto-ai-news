@@ -412,6 +412,39 @@ class DailyClairicTest(unittest.TestCase):
                 "Latency dropped from 47 ms to 12 ms on 2 GPUs.",
             )
         )
+        # Bare context numbers cannot gain fabricated units, and GB300 is not "2 GB".
+        self.assertIsNone(
+            validated_english(
+                "It achieved 1.37x.",
+                "On 2 GB GPUs, it achieved 1.37x.",
+                "On 2 GPUs, It achieved 1.37x.",
+            )
+        )
+        self.assertIsNone(
+            validated_english(
+                "It achieved 1.37x.",
+                "With 2 GB memory, it achieved 1.37x.",
+                "On 2 GB300 GPUs, It achieved 1.37x.",
+            )
+        )
+        self.assertEqual(
+            validated_english(
+                "It achieved 1.37x.",
+                "On 2 GPUs, it achieved 1.37x.",
+                "On 2 GB300 GPUs, It achieved 1.37x.",
+            ),
+            "On 2 GPUs, it achieved 1.37x.",
+        )
+        # Case-differing context does not double-count source numbers.
+        self.assertIsNone(
+            validated_english(
+                "It achieved 2x.",
+                "On 2 GPUs, it achieved 2x.",
+                "On 4 GPUs, it achieved 2x.",
+            )
+        )
+        # Non-string source is rejected cleanly.
+        self.assertIsNone(validated_english(None, "It achieved 2x."))
 
     def test_enrich_accepts_rendered_sentence_with_context_numbers(self):
         report, snapshot, selection, _ = report_inputs(1)
