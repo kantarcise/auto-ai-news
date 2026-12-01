@@ -379,3 +379,91 @@ class DailyClairicTest(unittest.TestCase):
         verify.assert_not_called()
         self.assertEqual(updated, report)
         self.assertEqual(status["english_skipped"], 1)
+
+    def test_allows_context_grounded_numbers_and_blocks_ungrounded_numbers(self):
+        source = "It achieved 1.37× higher peak prefill throughput."
+        context = (
+            f"Running MiniMax-M3.1-Flash on 2 GB300 GPUs with 2 GB cache, {source}"
+        )
+        restored = (
+            "MiniMax-M3.1-Flash on 2 GB300 GPUs achieved 1.37× higher peak "
+            "prefill throughput."
+        )
+        self.assertEqual(validated_english(source, restored, context), restored)
+        self.assertIsNone(validated_english(source, restored))
+        self.assertIsNone(
+            validated_english(
+                source,
+                "MiniMax-M3.1-Flash on 8 GB300 GPUs achieved 1.37× higher throughput.",
+                context,
+            )
+        )
+        self.assertIsNone(
+            validated_english(
+                source,
+                "With 2 MB cache, it achieved 1.37× higher peak prefill throughput.",
+                context,
+            )
+        )
+        self.assertIsNone(
+            validated_english(
+                "47 ms to 12 ms",
+                "12 ms to 47 ms.",
+                "Latency dropped from 47 ms to 12 ms on 2 GPUs.",
+            )
+        )
+        # Bare context numbers cannot gain fabricated units, and GB300 is not "2 GB".
+        self.assertIsNone(
+            validated_english(
+                "It achieved 1.37x.",
+                "On 2 GB GPUs, it achieved 1.37x.",
+                "On 2 GPUs, It achieved 1.37x.",
+            )
+        )
+        self.assertIsNone(
+            validated_english(
+                "It achieved 1.37x.",
+                "With 2 GB memory, it achieved 1.37x.",
+                "On 2 GB300 GPUs, It achieved 1.37x.",
+            )
+        )
+        self.assertEqual(
+            validated_english(
+                "It achieved 1.37x.",
+                "On 2 GPUs, it achieved 1.37x.",
+                "On 2 GB300 GPUs, It achieved 1.37x.",
+            ),
+            "On 2 GPUs, it achieved 1.37x.",
+        )
+        # Case-differing context does not double-count source numbers.
+        self.assertIsNone(
+            validated_english(
+                "It achieved 2x.",
+                "On 2 GPUs, it achieved 2x.",
+                "On 4 GPUs, it achieved 2x.",
+            )
+        )
+        # Non-string source is rejected cleanly.
+        self.assertIsNone(validated_english(None, "It achieved 2x."))
+
+    def test_enrich_accepts_rendered_sentence_with_context_numbers(self):
+        report, snapshot, selection, _ = report_inputs(1)
+        source = "It achieved 1.37× higher throughput."
+        context = f"On 2 GB300 GPUs, {source}"
+        rendered = "On 2 GB300 GPUs, the model achieved 1.37× higher throughput."
+        extract = Mock(
+            return_value=(
+                {"input_tokens": 100, "passes": 1},
+                {"detail": (source, context)},
+                None,
+            )
+        )
+        translate = Mock(return_value=rendered)
+        verify = Mock(return_value=True)
+        updated, status = enrich(
+            report, snapshot, selection, extract, translate=translate, verify=verify
+        )
+        verify.assert_called_once_with("GPU (test) 0", source, context, rendered)
+        self.assertIn("Source detail (Clairic, English rendering)", updated)
+        self.assertEqual(status["shown"], 1)
+        self.assertEqual(status["english_skipped"], 0)

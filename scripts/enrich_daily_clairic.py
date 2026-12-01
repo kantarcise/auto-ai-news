@@ -35,7 +35,7 @@ TRANSLATION_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 NUMBERS = re.compile(r"[+−-]?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
 UNIT = re.compile(
     r"\s*(%|GiB|MiB|KiB|TB|GB|MB|KB|ns|ms|[µμ]s|s|GHz|MHz|Hz|"
-    r"seconds?|secondes?|segundos?|초)(?![A-Za-z])"
+    r"seconds?|secondes?|segundos?|초)(?![A-Za-z0-9])"
 )
 UNIT_ALIASES = {
     "second": "s",
@@ -117,8 +117,67 @@ def measurements(text):
     return values
 
 
-def validated_english(source, rendered):
-    if not isinstance(rendered, str) or not rendered.isprintable():
+def _matches_source_measurement(
+    expected: tuple[str, str | None], actual: tuple[str, str | None]
+) -> bool:
+    number, unit = expected
+    new_number, new_unit = actual
+    return number == new_number and (unit is None or unit == new_unit)
+
+
+def _match_source_indices(
+    original: list[tuple[str, str | None]], candidate: list[tuple[str, str | None]]
+) -> list[int] | None:
+    indices: list[int] = []
+    start = 0
+    for expected in original:
+        found = next(
+            (i for i in range(start, len(candidate)) if candidate[i] == expected),
+            None,
+        )
+        if found is None and expected[1] is None:
+            found = next(
+                (
+                    i
+                    for i in range(start, len(candidate))
+                    if _matches_source_measurement(expected, candidate[i])
+                ),
+                None,
+            )
+        if found is None:
+            return None
+        indices.append(found)
+        start = found + 1
+    return indices
+
+
+def _extra_context_measurements(
+    source: str, context: str
+) -> list[tuple[str, str | None]]:
+    pattern = re.compile(r"(?<![0-9.])" + re.escape(source.strip()) + r"(?![0-9.])")
+    match = pattern.search(context)
+    if match is None:
+        normalized_source = re.sub(r"\s+", " ", source.strip())
+        normalized_context = re.sub(r"\s+", " ", context)
+        ci_pattern = re.compile(
+            r"(?<![0-9.])" + re.escape(normalized_source) + r"(?![0-9.])",
+            re.IGNORECASE,
+        )
+        match = ci_pattern.search(normalized_context)
+        if match is not None:
+            return measurements(normalized_context[: match.start()]) + measurements(
+                normalized_context[match.end() :]
+            )
+        return measurements(context)
+    return measurements(context[: match.start()]) + measurements(context[match.end() :])
+
+
+def validated_english(source, rendered, context=None):
+    if (
+        not isinstance(source, str)
+        or not isinstance(rendered, str)
+        or not rendered.isprintable()
+    ):
         return None
     rendered = rendered.strip()
     if not rendered.endswith(".") or len(rendered) > MAX_CONTEXT_CHARS:
@@ -129,11 +188,21 @@ def validated_english(source, rendered):
         return None
     original = measurements(source)
     candidate = measurements(rendered)
-    if not original or len(original) != len(candidate):
+    if not original or len(candidate) < len(original):
         return None
-    for (number, unit), (new_number, new_unit) in zip(original, candidate, strict=True):
-        if number != new_number or (unit is not None and unit != new_unit):
+    matched_indices = _match_source_indices(original, candidate)
+    if matched_indices is None:
+        return None
+    if len(candidate) > len(original):
+        if not isinstance(context, str):
             return None
+        matched = set(matched_indices)
+        extras = [item for i, item in enumerate(candidate) if i not in matched]
+        allowed = _extra_context_measurements(source, context)
+        for item in extras:
+            if item not in allowed:
+                return None
+            allowed.remove(item)
     return rendered
 
 
@@ -208,7 +277,7 @@ def enrich(report, snapshot, selection, extract, *, translate, verify):
         source, context = detail
         status["english_attempts"] += 1
         try:
-            english = validated_english(source, translate(source, context))
+            english = validated_english(source, translate(source, context), context)
             if english is not None and within_quote_limit(english, context):
                 status["english_checks"] += 1
                 if not verify(article["title"], source, context, english):

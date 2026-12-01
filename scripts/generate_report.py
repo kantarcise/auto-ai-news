@@ -7,7 +7,9 @@ import argparse
 import copy
 import datetime as dt
 import email.utils
+import gzip
 import html
+import io
 import json
 import math
 import re
@@ -18,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -196,10 +199,30 @@ def load_sources(path: Path) -> list[Source]:
     return [Source(**entry) for entry in data]
 
 
+MAX_DECOMPRESSED_BYTES = 10 * 1024 * 1024
+
+
+def decompress_gzip(raw: bytes, *, limit: int = MAX_DECOMPRESSED_BYTES) -> bytes:
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Decompressed response exceeds size limit.")
+    return data
+
+
 def fetch_url(url: str, timeout: int = FETCH_TIMEOUT) -> tuple[int, str, str]:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = response.read()
+        raw = response.read(MAX_DECOMPRESSED_BYTES + 1)
+        if len(raw) > MAX_DECOMPRESSED_BYTES:
+            raise ValueError("Response exceeds size limit.")
+        encoding = (response.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in encoding or raw.startswith(b"\x1f\x8b"):
+            try:
+                raw = decompress_gzip(raw)
+            except (OSError, EOFError, zlib.error) as exc:
+                if "gzip" in encoding:
+                    raise ValueError("Invalid gzip response.") from exc
         charset = response.headers.get_content_charset() or "utf-8"
         return response.status, response.geturl(), raw.decode(charset, errors="replace")
 
@@ -267,6 +290,10 @@ def listing_date(text: str) -> dt.datetime | None:
 class DatedNewsParser(HTMLParser):
     """Read dated article cards from the validated research/news listings."""
 
+    CARD_TAGS = frozenset({"article", "li"})
+    LIST_TAGS = frozenset({"ul", "ol"})
+    HEADING_TAGS = frozenset({"h2", "h3", "h4"})
+
     def __init__(self, source: Source) -> None:
         super().__init__()
         self.source = source
@@ -275,45 +302,188 @@ class DatedNewsParser(HTMLParser):
         self.parts: list[str] = []
         self.title_parts: list[str] = []
         self.title_tag = ""
+        self.title_depth = 0
+        self.anchor_emitted = False
+        self.cards: list[dict[str, object]] = []
+        self.in_time = False
+        self.time_has_datetime = False
+        self.time_parts: list[str] = []
+        self.card_heading_tag = ""
+        self.card_heading_depth = 0
+        self.card_heading_href = ""
+        self.card_heading_parts: list[str] = []
+
+    def _is_title_element(self, tag: str, attributes: dict[str, str | None]) -> bool:
+        return tag in self.HEADING_TAGS or (
+            tag == "span" and "title" in (attributes.get("class") or "").lower()
+        )
+
+    def _close_card(self) -> None:
+        card = self.cards.pop()
+        self.in_time = False
+        self.time_has_datetime = False
+        self.time_parts = []
+        self.card_heading_tag = ""
+        self.card_heading_depth = 0
+        self.card_heading_href = ""
+        self.card_heading_parts = []
+        if card["emitted"]:
+            return
+        unique_dates = set(card["dates"])
+        if len(unique_dates) != 1:
+            return
+        published = next(iter(unique_dates))
+        headings: list[tuple[str, str]] = card["headings"]
+        linked = [(t, h) for t, h in headings if h]
+        title = ""
+        href = ""
+        if linked:
+            title, href = linked[0]
+        elif headings:
+            unique_links = list(dict.fromkeys(card["links"]))
+            if len(unique_links) == 1:
+                title = headings[0][0]
+                href = unique_links[0]
+        if title and href:
+            self.items.append(
+                Item(
+                    title,
+                    href,
+                    self.source.name,
+                    self.source.priority,
+                    published=published,
+                )
+            )
+            if self.href:
+                self.anchor_emitted = True
+            if self.cards and not self.cards[-1]["headings"]:
+                self.cards[-1]["emitted"] = True
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = dict(attrs)
+        if tag in self.LIST_TAGS and self.cards and self.cards[-1]["tag"] == "li":
+            self.cards[-1]["list_depth"] = self.cards[-1]["list_depth"] + 1
+        if (
+            tag == "li"
+            and self.cards
+            and self.cards[-1]["tag"] == "li"
+            and self.cards[-1]["list_depth"] == 0
+        ):
+            self._close_card()
+        if tag in self.CARD_TAGS:
+            self.cards.append(
+                {
+                    "tag": tag,
+                    "list_depth": 0,
+                    "emitted": False,
+                    "dates": [],
+                    "headings": [],
+                    "links": [],
+                }
+            )
         if tag == "a":
-            self.href = attributes.get("href") or ""
+            href = (attributes.get("href") or "").strip()
+            valid_href = "" if href.startswith("#") else href
+            self.href = valid_href
             self.parts = []
             self.title_parts = []
             self.title_tag = ""
-        if self.href and (
-            tag in {"h2", "h3", "h4"}
-            or (tag == "span" and "title" in (attributes.get("class") or "").lower())
-        ):
-            self.title_tag = tag
+            self.title_depth = 0
+            self.anchor_emitted = False
+            if self.card_heading_tag and valid_href and not self.card_heading_href:
+                self.card_heading_href = valid_href
+            if self.cards and valid_href:
+                self.cards[-1]["links"].append(valid_href)
+        if self.href:
+            if not self.title_tag and self._is_title_element(tag, attributes):
+                self.title_tag = tag
+                self.title_depth = 1
+            elif self.title_tag and tag == self.title_tag:
+                self.title_depth += 1
+        if self.cards:
+            if tag == "time":
+                self.in_time = True
+                self.time_parts = []
+                dt_attr = attributes.get("datetime") or ""
+                parsed = parse_datetime(dt_attr) or listing_date(dt_attr)
+                self.time_has_datetime = parsed is not None
+                if parsed:
+                    self.cards[-1]["dates"].append(parsed)
+            if not self.card_heading_tag and self._is_title_element(tag, attributes):
+                self.card_heading_tag = tag
+                self.card_heading_depth = 1
+                self.card_heading_href = self.href
+                self.card_heading_parts = []
+            elif self.card_heading_tag and tag == self.card_heading_tag:
+                self.card_heading_depth += 1
 
     def handle_data(self, data: str) -> None:
         if self.href:
             self.parts.append(data)
             if self.title_tag:
                 self.title_parts.append(data)
+        if self.cards:
+            if self.in_time:
+                self.time_parts.append(data)
+            if self.card_heading_tag:
+                self.card_heading_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == self.title_tag:
+        if self.title_tag and tag == self.title_tag:
+            self.title_depth -= 1
+            if self.title_depth <= 0:
+                self.title_tag = ""
+                self.title_depth = 0
+        if tag == "time" and self.in_time:
+            self.in_time = False
+            if self.cards and not self.time_has_datetime:
+                parsed = listing_date(normalize_space(" ".join(self.time_parts)))
+                if parsed:
+                    self.cards[-1]["dates"].append(parsed)
+            self.time_has_datetime = False
+            self.time_parts = []
+        if self.card_heading_tag and tag == self.card_heading_tag:
+            self.card_heading_depth -= 1
+            if self.card_heading_depth <= 0:
+                title = normalize_space(" ".join(self.card_heading_parts))
+                if self.cards and title:
+                    self.cards[-1]["headings"].append((title, self.card_heading_href))
+                self.card_heading_tag = ""
+                self.card_heading_depth = 0
+                self.card_heading_href = ""
+                self.card_heading_parts = []
+        if tag == "a" and self.href:
+            if not self.anchor_emitted:
+                text = normalize_space(" ".join(self.parts))
+                title = normalize_space(" ".join(self.title_parts))
+                published = listing_date(text)
+                if published and title:
+                    self.items.append(
+                        Item(
+                            title,
+                            self.href,
+                            self.source.name,
+                            self.source.priority,
+                            published=published,
+                        )
+                    )
+                    if self.cards:
+                        self.cards[-1]["emitted"] = True
+            self.href = ""
             self.title_tag = ""
-        if tag != "a" or not self.href:
-            return
-        text = normalize_space(" ".join(self.parts))
-        title = normalize_space(" ".join(self.title_parts))
-        published = listing_date(text)
-        if published and title:
-            self.items.append(
-                Item(
-                    title,
-                    self.href,
-                    self.source.name,
-                    self.source.priority,
-                    published=published,
-                )
-            )
-        self.href = ""
+            self.title_depth = 0
+            self.anchor_emitted = False
+        if tag in self.LIST_TAGS and self.cards and self.cards[-1]["tag"] == "li":
+            if self.cards[-1]["list_depth"] > 0:
+                self.cards[-1]["list_depth"] = self.cards[-1]["list_depth"] - 1
+            else:
+                self._close_card()
+        if tag in self.CARD_TAGS and any(card["tag"] == tag for card in self.cards):
+            while self.cards:
+                closing = self.cards[-1]["tag"]
+                self._close_card()
+                if closing == tag:
+                    break
 
 
 class MetaNewsParser(HTMLParser):
