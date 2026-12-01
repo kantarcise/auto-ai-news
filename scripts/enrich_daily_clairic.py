@@ -117,7 +117,50 @@ def measurements(text):
     return values
 
 
-def validated_english(source, rendered):
+def _matches_measurement(
+    expected: tuple[str, str | None], actual: tuple[str, str | None]
+) -> bool:
+    number, unit = expected
+    new_number, new_unit = actual
+    return number == new_number and (unit is None or unit == new_unit)
+
+
+def _is_measurement_subsequence(
+    original: list[tuple[str, str | None]], candidate: list[tuple[str, str | None]]
+) -> bool:
+    idx = 0
+    for item in candidate:
+        if idx < len(original) and _matches_measurement(original[idx], item):
+            idx += 1
+    return idx == len(original)
+
+
+def _measurements_grounded_in_pool(
+    candidate: list[tuple[str, str | None]], pool: list[tuple[str, str | None]]
+) -> bool:
+    remaining = list(pool)
+    unmatched: list[tuple[str, str | None]] = []
+    for item in candidate:
+        if item in remaining:
+            remaining.remove(item)
+        else:
+            unmatched.append(item)
+    for item in unmatched:
+        match = next(
+            (
+                i
+                for i, allowed in enumerate(remaining)
+                if _matches_measurement(allowed, item)
+            ),
+            None,
+        )
+        if match is None:
+            return False
+        remaining.pop(match)
+    return True
+
+
+def validated_english(source, rendered, context=None):
     if not isinstance(rendered, str) or not rendered.isprintable():
         return None
     rendered = rendered.strip()
@@ -129,10 +172,19 @@ def validated_english(source, rendered):
         return None
     original = measurements(source)
     candidate = measurements(rendered)
-    if not original or len(original) != len(candidate):
+    if not original or len(candidate) < len(original):
         return None
-    for (number, unit), (new_number, new_unit) in zip(original, candidate, strict=True):
-        if number != new_number or (unit is not None and unit != new_unit):
+    if not _is_measurement_subsequence(original, candidate):
+        return None
+    if len(candidate) > len(original):
+        if not isinstance(context, str):
+            return None
+        pool = (
+            measurements(context)
+            if source in context
+            else original + measurements(context)
+        )
+        if not _measurements_grounded_in_pool(candidate, pool):
             return None
     return rendered
 
@@ -208,7 +260,7 @@ def enrich(report, snapshot, selection, extract, *, translate, verify):
         source, context = detail
         status["english_attempts"] += 1
         try:
-            english = validated_english(source, translate(source, context))
+            english = validated_english(source, translate(source, context), context)
             if english is not None and within_quote_limit(english, context):
                 status["english_checks"] += 1
                 if not verify(article["title"], source, context, english):
