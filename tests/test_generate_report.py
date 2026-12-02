@@ -809,6 +809,144 @@ class GenerateReportTest(unittest.TestCase):
             ],
         )
 
+    def test_parse_zai_release_notes(self):
+        source = Source(
+            "Z.ai / GLM",
+            "https://docs.z.ai/release-notes/new-released",
+            "https://docs.z.ai/release-notes/new-released.md",
+            4,
+            format="zai_release_notes",
+        )
+        markdown = """# New Released
+
+## Models
+
+**2026-08-26**
+
+GLM-5.3-Flash
+
+* Native visual capabilities. Learn more in our [documentation](https://docs.z.ai/guides/vlm/glm-5.3-flash.md).\\*
+
+**2026-99-40**
+
+Invalid Date Model
+
+* Should be skipped.
+
+**2026-08-18**
+
+GLM-5.3
+
+* Stronger coding capabilities with no explicit doc link.
+
+---
+Built with [Mintlify](https://mintlify.com)
+"""
+        items = parse_source(markdown, source)
+        self.assertEqual(
+            [(item.title, item.url, item.published) for item in items],
+            [
+                (
+                    "GLM-5.3-Flash",
+                    "https://docs.z.ai/guides/vlm/glm-5.3-flash",
+                    dt.datetime(2026, 8, 26, tzinfo=dt.timezone.utc),
+                ),
+                (
+                    "GLM-5.3",
+                    "https://docs.z.ai/release-notes/new-released#glm-5-3",
+                    dt.datetime(2026, 8, 18, tzinfo=dt.timezone.utc),
+                ),
+            ],
+        )
+        self.assertIn("Native visual capabilities", items[0].summary)
+        self.assertNotIn("Mintlify", items[1].summary)
+        with self.assertRaisesRegex(ValueError, "no recognized dated entries"):
+            parse_source("# New Released\nNo dated sections here.", source)
+
+    def test_parse_kimi_blog_jsonld_bounded_and_skips_undated(self):
+        source = Source(
+            "Moonshot / Kimi",
+            "https://www.kimi.ai/blog/",
+            "https://www.kimi.ai/blog/",
+            4,
+            format="kimi_blog",
+        )
+        listing = """
+        <a href="/blog/">All posts</a>
+        <a href="/blog/kimi-k3-1-pro">Kimi K3.1 Pro</a>
+        <a href="/blog/kimi-k3-1-pro">Duplicate link</a>
+        <a href="/blog/undated-post">Undated</a>
+        <a href="/blog/dated-pub">Published</a>
+        <a href="/blog/fourth-post">Fourth</a>
+        """
+        pages = {
+            "https://www.kimi.ai/blog/kimi-k3-1-pro": (
+                '<script type="application/ld+json">'
+                '{"@context":"https://schema.org","@graph":[{"@type":"Article",'
+                '"headline":"Kimi K3.1 Pro Tech Blog",'
+                '"description":"Open-weight reasoning model.",'
+                '"mainEntityOfPage":{"@id":"https://www.kimi.ai/blog/kimi-k3-1-pro"},'
+                '"dateModified":"2026-10-24"}]}'
+                "</script>"
+            ),
+            "https://www.kimi.ai/blog/undated-post": (
+                '<script type="application/ld+json">'
+                '{"@type":"Article","headline":"No date here"}'
+                "</script>"
+            ),
+            "https://www.kimi.ai/blog/dated-pub": (
+                '<script type="application/ld+json">'
+                '{"@type":"BlogPosting","headline":"Kimi Published",'
+                '"datePublished":"2026-11-01","dateModified":"2026-11-05"}'
+                "</script>"
+            ),
+            "https://www.kimi.ai/blog/fourth-post": (
+                '<script type="application/ld+json">'
+                '{"@type":"Article","headline":"Should not be fetched",'
+                '"datePublished":"2026-11-10"}'
+                "</script>"
+            ),
+        }
+        fetched: list[str] = []
+
+        def fake_fetch(url: str):
+            fetched.append(url)
+            return 200, url, pages[url]
+
+        items = generate_report.parse_kimi_blog(
+            listing, source, fetch=fake_fetch, max_posts=3
+        )
+        self.assertEqual(
+            fetched,
+            [
+                "https://www.kimi.ai/blog/kimi-k3-1-pro",
+                "https://www.kimi.ai/blog/undated-post",
+                "https://www.kimi.ai/blog/dated-pub",
+            ],
+        )
+        self.assertEqual(
+            [(item.title, item.url, item.published) for item in items],
+            [
+                (
+                    "Kimi K3.1 Pro Tech Blog",
+                    "https://www.kimi.ai/blog/kimi-k3-1-pro",
+                    dt.datetime(2026, 10, 24, tzinfo=dt.timezone.utc),
+                ),
+                (
+                    "Kimi Published",
+                    "https://www.kimi.ai/blog/dated-pub",
+                    dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc),
+                ),
+            ],
+        )
+        self.assertEqual(items[0].summary, "Open-weight reasoning model.")
+        with self.assertRaisesRegex(ValueError, "no recognized dated articles"):
+            generate_report.parse_kimi_blog(
+                '<a href="/blog/undated-post">Undated</a>',
+                source,
+                fetch=fake_fetch,
+            )
+
     def test_canonicalize_url_removes_tracking_and_fragments(self):
         url = "HTTPS://Example.com/story/?utm_source=x&keep=1#comments"
         self.assertEqual(canonicalize_url(url), "https://example.com/story?keep=1")

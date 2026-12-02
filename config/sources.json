@@ -363,11 +363,11 @@
   },
   {
     "name": "Z.ai / GLM",
-    "homepage": "https://z.ai/blog/glm-5.3",
-    "feed_url": "",
+    "homepage": "https://docs.z.ai/release-notes/new-released",
+    "feed_url": "https://docs.z.ai/release-notes/new-released.md",
     "priority": 4,
-    "enabled": false,
-    "disabled_reason": "Official blog is a client-rendered bundle; no stable dated listing input validated. Needs a dedicated adapter (issue #17).",
+    "enabled": true,
+    "format": "zai_release_notes",
     "category": "frontier_lab",
     "publisher": "Z.ai",
     "coverage": "mixed"
@@ -377,9 +377,8 @@
     "homepage": "https://www.kimi.ai/blog/",
     "feed_url": "https://www.kimi.ai/blog/",
     "priority": 4,
-    "enabled": false,
-    "format": "dated_html",
-    "disabled_reason": "Official listing/article HTML exposes titles but no verified publication dates; image timestamps and dates in prose are not publication dates. Needs a dated input (issue #17).",
+    "enabled": true,
+    "format": "kimi_blog",
     "category": "frontier_lab",
     "publisher": "Moonshot",
     "coverage": "mixed"

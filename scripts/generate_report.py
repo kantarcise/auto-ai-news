@@ -570,11 +570,185 @@ def parse_qwen_api(content: str, source: Source) -> list[Item]:
     return items
 
 
+KIMI_MAX_POST_FETCHES = 5
+KIMI_ALLOWED_HOSTS = frozenset({"kimi.ai", "www.kimi.ai"})
+ZAI_ALLOWED_HOSTS = frozenset({"z.ai", "www.z.ai", "docs.z.ai"})
+
+
+def _strip_markdown_links(text: str) -> str:
+    return re.sub(r"\[([^\]]+)\]\(https?://[^)\s]+\)", r"\1", text)
+
+
+def parse_zai_release_notes(content: str, source: Source) -> list[Item]:
+    """Parse Z.ai's official dated release-notes markdown (docs.z.ai/release-notes/new-released.md)."""
+    parts = re.split(r"(?m)^\*\*(\d{4}-\d{2}-\d{2})\*\*\s*$", content)
+    items: list[Item] = []
+    for index in range(1, len(parts) - 1, 2):
+        date_text = parts[index]
+        section = parts[index + 1]
+        published = parse_datetime(date_text)
+        if not published:
+            continue
+        lines: list[str] = []
+        for raw_line in section.splitlines():
+            stripped = raw_line.strip()
+            if (
+                stripped.startswith(("## ", "---"))
+                or "Built with [Mintlify]" in stripped
+            ):
+                break
+            lines.append(stripped)
+        non_empty = [line for line in lines if line]
+        if not non_empty:
+            continue
+        title = normalize_space(non_empty[0].lstrip("#* ").rstrip("* "))
+        if not title:
+            continue
+        body_text = "\n".join(non_empty[1:])
+        links = re.findall(r"\[[^\]]+\]\((https?://[^)\s]+)\)", body_text)
+        url = ""
+        for candidate in links:
+            host = urllib.parse.urlsplit(candidate).netloc.lower()
+            if host in ZAI_ALLOWED_HOSTS:
+                url = candidate.removesuffix(".md")
+                break
+        if not url:
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or date_text
+            base_url = source.feed_url.removesuffix(".md")
+            url = f"{base_url}#{slug}"
+        summary_lines = [
+            _strip_markdown_links(line.lstrip("*- ").rstrip("\\*"))
+            for line in non_empty[1:]
+        ]
+        summary = normalize_space(" ".join(summary_lines))
+        items.append(
+            Item(
+                title,
+                url,
+                source.name,
+                source.priority,
+                published=published,
+                summary=summary,
+            )
+        )
+    if not items:
+        raise ValueError("Z.ai release notes contained no recognized dated entries.")
+    return items
+
+
+def _extract_jsonld_article(page_html: str) -> dict[str, object] | None:
+    blocks = re.findall(
+        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+        page_html,
+        re.IGNORECASE | re.DOTALL,
+    )
+    for raw_block in blocks:
+        try:
+            payload = json.loads(raw_block)
+        except json.JSONDecodeError:
+            continue
+        nodes: list[object] = payload if isinstance(payload, list) else [payload]
+        expanded: list[dict[str, object]] = []
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            graph = node.get("@graph")
+            if isinstance(graph, list):
+                expanded.extend(entry for entry in graph if isinstance(entry, dict))
+            else:
+                expanded.append(node)
+        for obj in expanded:
+            node_type = obj.get("@type")
+            types = node_type if isinstance(node_type, list) else [node_type]
+            if any(t in {"Article", "BlogPosting"} for t in types):
+                return obj
+    return None
+
+
+def parse_kimi_blog(
+    content: str,
+    source: Source,
+    *,
+    fetch=fetch_url,
+    max_posts: int = KIMI_MAX_POST_FETCHES,
+) -> list[Item]:
+    """Read top Kimi blog links and extract verified JSON-LD publication/modified dates."""
+    raw_paths = re.findall(r'<a\b[^>]*\bhref=["\'](/blog/[^"\'?#]+)["\']', content)
+    post_urls: list[str] = []
+    seen: set[str] = set()
+    for raw_path in raw_paths:
+        clean_path = raw_path.rstrip("/")
+        if clean_path == "/blog" or not clean_path.startswith("/blog/"):
+            continue
+        full_url = urllib.parse.urljoin(source.feed_url, clean_path)
+        host = urllib.parse.urlsplit(full_url).netloc.lower()
+        if host not in KIMI_ALLOWED_HOSTS or full_url in seen:
+            continue
+        seen.add(full_url)
+        post_urls.append(full_url)
+        if len(post_urls) >= max_posts:
+            break
+
+    items: list[Item] = []
+    for post_url in post_urls:
+        try:
+            _, _, page_html = fetch(post_url)
+        except (
+            OSError,
+            ValueError,
+            TimeoutError,
+            urllib.error.URLError,
+            UnicodeDecodeError,
+        ):
+            continue
+        article = _extract_jsonld_article(page_html)
+        if not article:
+            continue
+        headline = article.get("headline")
+        if not isinstance(headline, str) or not normalize_space(headline):
+            continue
+        date_value = article.get("datePublished") or article.get("dateModified")
+        if not isinstance(date_value, str):
+            continue
+        published = parse_datetime(date_value) or listing_date(date_value)
+        if not published:
+            continue
+        article_url = post_url
+        main_entity = article.get("mainEntityOfPage")
+        if isinstance(main_entity, dict):
+            entity_id = main_entity.get("@id")
+            if (
+                isinstance(entity_id, str)
+                and urllib.parse.urlsplit(entity_id).netloc.lower()
+                in KIMI_ALLOWED_HOSTS
+            ):
+                article_url = entity_id
+        description = article.get("description")
+        summary = normalize_space(description) if isinstance(description, str) else ""
+        items.append(
+            Item(
+                normalize_space(headline),
+                article_url,
+                source.name,
+                source.priority,
+                published=published,
+                summary=summary,
+            )
+        )
+    if not items:
+        raise ValueError("Kimi blog listing contained no recognized dated articles.")
+    return items
+
+
 def parse_source(content: str, source: Source) -> list[Item]:
     if source.format == "feed":
         return parse_feed(content, source)
     if source.format == "qwen_api":
         return parse_qwen_api(content, source)
+    if source.format == "zai_release_notes":
+        return parse_zai_release_notes(content, source)
+    if source.format == "kimi_blog":
+        return parse_kimi_blog(content, source)
     if source.format not in {"dated_html", "meta_html"}:
         raise ValueError(f"Unsupported source format: {source.format}")
     parser = (

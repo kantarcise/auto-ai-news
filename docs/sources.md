@@ -107,8 +107,8 @@ Every lab in the October 3 shortlist is registered in `config/sources.json`. Sev
 | Alibaba Qwen | New official public article API; explicit publisher timestamp, timezone preserved |
 | xAI | New dated News cards |
 | Meta AI | New blog adapter; visible publication date follows title link |
-| Z.ai / GLM | Registered, disabled: client-rendered blog bundle; stable dated listing adapter pending |
-| Moonshot / Kimi | Registered, disabled: fetched listing/article HTML has no verified publication dates |
+| Z.ai / GLM | Official dated release-notes markdown (`docs.z.ai/release-notes/new-released.md`); manual release notes may lag standalone SPA blog posts |
+| Moonshot / Kimi | Bounded `/blog/` listing + JSON-LD `datePublished`/`dateModified` on top 5 posts; undated posts are skipped rather than inferred |
 | MiniMax | New dated Blog cards with ISO dates |
 | ByteDance Seed | New dated homepage announcement cards |
 | Black Forest Labs | New dated Blog cards |
