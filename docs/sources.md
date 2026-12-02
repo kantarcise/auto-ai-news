@@ -95,7 +95,7 @@ All ten new inputs parsed with dates and all ten newest-article samples passed l
 
 ## Frontier-lab content resources
 
-Every lab in the October 3 shortlist is registered in `config/sources.json`. Seven additional inputs are enabled, bringing the active total to 33. Registration is not a ranking bonus and does not guarantee a recent qualifying article. Two labs remain visibly disabled because a reliable dated input is still missing.
+Every lab in the October 3 shortlist is registered and enabled in `config/sources.json`, bringing the active total to 35. Registration is not a ranking bonus and does not guarantee a recent qualifying article.
 
 | Lab | Collection status |
 | --- | --- |
@@ -107,14 +107,14 @@ Every lab in the October 3 shortlist is registered in `config/sources.json`. Sev
 | Alibaba Qwen | New official public article API; explicit publisher timestamp, timezone preserved |
 | xAI | New dated News cards |
 | Meta AI | New blog adapter; visible publication date follows title link |
-| Z.ai / GLM | Registered, disabled: client-rendered blog bundle; stable dated listing adapter pending |
-| Moonshot / Kimi | Registered, disabled: fetched listing/article HTML has no verified publication dates |
+| Z.ai / GLM | Official dated release-notes markdown (`docs.z.ai/release-notes/new-released.md`); manual release notes may lag standalone SPA blog posts |
+| Moonshot / Kimi | Bounded `/blog/` listing + JSON-LD `datePublished`/`dateModified` on top 5 posts; undated posts are skipped rather than inferred |
 | MiniMax | New dated Blog cards with ISO dates |
 | ByteDance Seed | New dated homepage announcement cards |
 | Black Forest Labs | New dated Blog cards |
 | World Labs | Existing dated Blog cards |
 
-Kimi image-file timestamps and evaluation dates in prose are not publication dates. Z.ai’s page bundle is not treated as a dated feed. These two gaps are tracked in issue #17; they are not described as active coverage. No inferred dates, release-history backfill, or unrestricted GitHub commit feeds are used to fill them.
+Kimi image-file timestamps and evaluation dates in prose are still never used as publication dates; when a Kimi post lacks `datePublished`, falling back to JSON-LD `dateModified` means a site edit/rebuild could bring an older post into the 72-hour window if not already in `publication_history`. Z.ai's release-notes markdown is manually maintained and may lag standalone SPA blog posts. No inferred dates, release-history backfill, or unrestricted GitHub commit feeds are used.
 
 The HTML adapters use displayed publication dates and midnight UTC for date-only values. Qwen uses its explicit timezone-aware date. Its API article body is intentionally not copied into the report or passed to a whole-page reading-time estimator. Layout/schema failures are reported rather than silently inventing entries. Primary publisher titles are preserved; model-brand keywords (FLUX, Grok, MiniMax, Kimi, GLM, Seedance, Seedream, Muse model names) allow branded headlines through the existing title filter. This is still a lexical heuristic, not a frontier-membership relevance bypass.
 
