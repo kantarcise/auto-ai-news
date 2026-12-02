@@ -9,6 +9,7 @@ import datetime as dt
 import email.utils
 import gzip
 import html
+import http.client
 import io
 import json
 import math
@@ -576,13 +577,29 @@ ZAI_ALLOWED_HOSTS = frozenset({"z.ai", "www.z.ai", "docs.z.ai"})
 
 
 def _strip_markdown_links(text: str) -> str:
-    return re.sub(r"\[([^\]]+)\]\(https?://[^)\s]+\)", r"\1", text)
+    without_images = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", text)
+    return re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", without_images)
+
+
+def _normalize_zai_url(raw_url: str, base_url: str) -> str:
+    resolved = urllib.parse.urljoin(base_url, raw_url.strip())
+    parsed = urllib.parse.urlsplit(resolved)
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or parsed.netloc.lower() not in ZAI_ALLOWED_HOSTS
+    ):
+        return ""
+    path = parsed.path.removesuffix(".md")
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment)
+    )
 
 
 def parse_zai_release_notes(content: str, source: Source) -> list[Item]:
     """Parse Z.ai's official dated release-notes markdown (docs.z.ai/release-notes/new-released.md)."""
     parts = re.split(r"(?m)^\*\*(\d{4}-\d{2}-\d{2})\*\*\s*$", content)
     items: list[Item] = []
+    seen_fallback_keys: dict[str, int] = {}
     for index in range(1, len(parts) - 1, 2):
         date_text = parts[index]
         section = parts[index + 1]
@@ -593,7 +610,8 @@ def parse_zai_release_notes(content: str, source: Source) -> list[Item]:
         for raw_line in section.splitlines():
             stripped = raw_line.strip()
             if (
-                stripped.startswith(("## ", "---"))
+                stripped.startswith("## ")
+                or re.fullmatch(r"-{3,}", stripped)
                 or "Built with [Mintlify]" in stripped
             ):
                 break
@@ -601,23 +619,41 @@ def parse_zai_release_notes(content: str, source: Source) -> list[Item]:
         non_empty = [line for line in lines if line]
         if not non_empty:
             continue
-        title = normalize_space(non_empty[0].lstrip("#* ").rstrip("* "))
+        raw_title = non_empty[0]
+        clean_title = re.sub(r"^#+\s*", "", raw_title)
+        clean_title = re.sub(r"(?:\\\*)+$", "", clean_title).strip()
+        if clean_title.startswith("**") and clean_title.endswith("**"):
+            clean_title = clean_title[2:-2].strip()
+        title = normalize_space(_strip_markdown_links(clean_title))
         if not title:
             continue
         body_text = "\n".join(non_empty[1:])
-        links = re.findall(r"\[[^\]]+\]\((https?://[^)\s]+)\)", body_text)
         url = ""
-        for candidate in links:
-            host = urllib.parse.urlsplit(candidate).netloc.lower()
-            if host in ZAI_ALLOWED_HOSTS:
-                url = candidate.removesuffix(".md")
+        for search_text in (body_text, raw_title):
+            cleaned = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", search_text)
+            for candidate in re.findall(r"(?<!!)\[[^\]]+\]\(([^)\s]+)\)", cleaned):
+                normalized = _normalize_zai_url(candidate, source.feed_url)
+                if normalized:
+                    url = normalized
+                    break
+            if url:
                 break
         if not url:
-            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or date_text
-            base_url = source.feed_url.removesuffix(".md")
-            url = f"{base_url}#{slug}"
+            slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "entry"
+            base_key = f"{date_text}-{slug}"
+            count = seen_fallback_keys.get(base_key, 0) + 1
+            seen_fallback_keys[base_key] = count
+            entry_key = base_key if count == 1 else f"{base_key}-{count}"
+            parsed_base = urllib.parse.urlsplit(source.feed_url)
+            base_path = parsed_base.path.removesuffix(".md")
+            query = urllib.parse.urlencode({"entry": entry_key})
+            url = urllib.parse.urlunsplit(
+                (parsed_base.scheme, parsed_base.netloc, base_path, query, slug)
+            )
         summary_lines = [
-            _strip_markdown_links(line.lstrip("*- ").rstrip("\\*"))
+            _strip_markdown_links(
+                re.sub(r"(?:\\\*)+$", "", re.sub(r"^(?:[-*+]\s+)+", "", line))
+            )
             for line in non_empty[1:]
         ]
         summary = normalize_space(" ".join(summary_lines))
@@ -636,13 +672,93 @@ def parse_zai_release_notes(content: str, source: Source) -> list[Item]:
     return items
 
 
-def _extract_jsonld_article(page_html: str) -> dict[str, object] | None:
-    blocks = re.findall(
-        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        page_html,
-        re.IGNORECASE | re.DOTALL,
-    )
-    for raw_block in blocks:
+class _KimiListingParser(HTMLParser):
+    """Extract /blog/<slug> links from Kimi's blog listing, skipping scripts/styles."""
+
+    SKIP_TAGS = frozenset({"script", "style", "noscript", "svg"})
+
+    def __init__(self, base_url: str) -> None:
+        super().__init__()
+        self.base_url = base_url
+        self.skip_depth = 0
+        self.urls: list[str] = []
+        self._seen: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.SKIP_TAGS:
+            self.skip_depth += 1
+            return
+        if self.skip_depth or tag != "a":
+            return
+        href = (dict(attrs).get("href") or "").strip()
+        if not href:
+            return
+        resolved = urllib.parse.urljoin(self.base_url, href)
+        parsed = urllib.parse.urlsplit(resolved)
+        clean_path = parsed.path.rstrip("/")
+        if (
+            parsed.scheme.lower() not in {"http", "https"}
+            or parsed.netloc.lower() not in KIMI_ALLOWED_HOSTS
+            or clean_path == "/blog"
+            or not clean_path.startswith("/blog/")
+        ):
+            return
+        canonical_post = urllib.parse.urlunsplit(
+            (parsed.scheme.lower(), parsed.netloc.lower(), clean_path, "", "")
+        )
+        if canonical_post not in self._seen:
+            self._seen.add(canonical_post)
+            self.urls.append(canonical_post)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.SKIP_TAGS and self.skip_depth > 0:
+            self.skip_depth -= 1
+
+
+class _JsonLdParser(HTMLParser):
+    """Extract raw JSON bodies from <script type="application/ld+json"> elements."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_jsonld = False
+        self.parts: list[str] = []
+        self.blocks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag != "script":
+            return
+        script_type = (dict(attrs).get("type") or "").split(";", 1)[0].strip().lower()
+        if script_type == "application/ld+json":
+            self.in_jsonld = True
+            self.parts = []
+
+    def handle_data(self, data: str) -> None:
+        if self.in_jsonld:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self.in_jsonld:
+            self.blocks.append("".join(self.parts))
+            self.in_jsonld = False
+            self.parts = []
+
+
+def _parse_jsonld_date(article: dict[str, object]) -> dt.datetime | None:
+    for key in ("datePublished", "dateModified"):
+        raw = article.get(key)
+        if isinstance(raw, str) and raw.strip():
+            parsed = parse_datetime(raw) or listing_date(raw)
+            if parsed:
+                return parsed
+    return None
+
+
+def _extract_jsonld_article(
+    page_html: str,
+) -> tuple[dict[str, object], dt.datetime] | None:
+    parser = _JsonLdParser()
+    parser.feed(page_html)
+    for raw_block in parser.blocks:
         try:
             payload = json.loads(raw_block)
         except json.JSONDecodeError:
@@ -652,16 +768,23 @@ def _extract_jsonld_article(page_html: str) -> dict[str, object] | None:
         for node in nodes:
             if not isinstance(node, dict):
                 continue
+            expanded.append(node)
             graph = node.get("@graph")
             if isinstance(graph, list):
                 expanded.extend(entry for entry in graph if isinstance(entry, dict))
-            else:
-                expanded.append(node)
         for obj in expanded:
             node_type = obj.get("@type")
             types = node_type if isinstance(node_type, list) else [node_type]
-            if any(t in {"Article", "BlogPosting"} for t in types):
-                return obj
+            if not any(
+                isinstance(t, str) and t in {"Article", "BlogPosting"} for t in types
+            ):
+                continue
+            headline = obj.get("headline")
+            if not isinstance(headline, str) or not normalize_space(headline):
+                continue
+            published = _parse_jsonld_date(obj)
+            if published:
+                return obj, published
     return None
 
 
@@ -669,65 +792,59 @@ def parse_kimi_blog(
     content: str,
     source: Source,
     *,
-    fetch=fetch_url,
+    fetch=None,
     max_posts: int = KIMI_MAX_POST_FETCHES,
 ) -> list[Item]:
     """Read top Kimi blog links and extract verified JSON-LD publication/modified dates."""
-    raw_paths = re.findall(r'<a\b[^>]*\bhref=["\'](/blog/[^"\'?#]+)["\']', content)
-    post_urls: list[str] = []
-    seen: set[str] = set()
-    for raw_path in raw_paths:
-        clean_path = raw_path.rstrip("/")
-        if clean_path == "/blog" or not clean_path.startswith("/blog/"):
-            continue
-        full_url = urllib.parse.urljoin(source.feed_url, clean_path)
-        host = urllib.parse.urlsplit(full_url).netloc.lower()
-        if host not in KIMI_ALLOWED_HOSTS or full_url in seen:
-            continue
-        seen.add(full_url)
-        post_urls.append(full_url)
-        if len(post_urls) >= max_posts:
-            break
+    fetcher = fetch or fetch_url
+    listing_parser = _KimiListingParser(source.feed_url)
+    listing_parser.feed(content)
+    post_urls = listing_parser.urls[:max_posts]
 
     items: list[Item] = []
     for post_url in post_urls:
         try:
-            _, _, page_html = fetch(post_url)
+            status, final_url, page_html = fetcher(post_url)
         except (
             OSError,
             ValueError,
-            TimeoutError,
-            urllib.error.URLError,
             UnicodeDecodeError,
+            LookupError,
+            http.client.HTTPException,
         ):
             continue
-        article = _extract_jsonld_article(page_html)
-        if not article:
+        if status >= 400:
             continue
-        headline = article.get("headline")
-        if not isinstance(headline, str) or not normalize_space(headline):
+        parsed_final = urllib.parse.urlsplit(final_url)
+        if (
+            parsed_final.scheme.lower() not in {"http", "https"}
+            or parsed_final.netloc.lower() not in KIMI_ALLOWED_HOSTS
+        ):
             continue
-        date_value = article.get("datePublished") or article.get("dateModified")
-        if not isinstance(date_value, str):
+        extracted = _extract_jsonld_article(page_html)
+        if not extracted:
             continue
-        published = parse_datetime(date_value) or listing_date(date_value)
-        if not published:
-            continue
+        article, published = extracted
+        headline = normalize_space(str(article["headline"]))
         article_url = post_url
         main_entity = article.get("mainEntityOfPage")
         if isinstance(main_entity, dict):
             entity_id = main_entity.get("@id")
-            if (
-                isinstance(entity_id, str)
-                and urllib.parse.urlsplit(entity_id).netloc.lower()
-                in KIMI_ALLOWED_HOSTS
-            ):
-                article_url = entity_id
+            if isinstance(entity_id, str):
+                cleaned_id = entity_id.strip()
+                parsed_id = urllib.parse.urlsplit(cleaned_id)
+                if (
+                    parsed_id.scheme.lower() in {"http", "https"}
+                    and parsed_id.netloc.lower() in KIMI_ALLOWED_HOSTS
+                    and parsed_id.path.startswith("/blog/")
+                    and parsed_id.path.rstrip("/") != "/blog"
+                ):
+                    article_url = cleaned_id
         description = article.get("description")
         summary = normalize_space(description) if isinstance(description, str) else ""
         items.append(
             Item(
-                normalize_space(headline),
+                headline,
                 article_url,
                 source.name,
                 source.priority,
