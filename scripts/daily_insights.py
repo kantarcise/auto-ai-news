@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -35,12 +36,130 @@ ANY_CITATION_RE = re.compile(r"\[#([^\]]*)\]")
 CODE_FENCE_RE = re.compile(
     r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE
 )
-SCALE_UNIT = re.compile(r"(?:(T|B|M|K|x|×)(?![A-Za-z0-9])|\s*(times|×)(?![A-Za-z0-9]))")
+SCALE_UNIT = re.compile(
+    r"(?:"
+    r"(T|B|M|K|x|×|D)(?![A-Za-z0-9])|"
+    r"\s+(trillion|billion|million|thousand|times|×|percent|pct|"
+    r"minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)(?![A-Za-z0-9])"
+    r")",
+    re.IGNORECASE,
+)
+COMPACT_SCALE_MAP = {
+    "T": "T",
+    "t": "T",
+    "B": "B",
+    "b": "B",
+    "M": "M",
+    "m": "M",
+    "K": "K",
+    "k": "K",
+    "x": "x",
+    "X": "x",
+    "×": "x",
+    "D": "D",
+}
+SCALE_UNITS = frozenset({"T", "B", "M", "K"})
 INSIGHT_UNIT_ALIASES = {
     **UNIT_ALIASES,
+    "trillion": "T",
+    "billion": "B",
+    "million": "M",
+    "thousand": "K",
     "times": "x",
     "×": "x",
+    "percent": "%",
+    "pct": "%",
+    "minute": "min",
+    "minutes": "min",
+    "min": "min",
+    "mins": "min",
+    "hour": "hr",
+    "hours": "hr",
+    "hr": "hr",
+    "hrs": "hr",
+    "day": "day",
+    "days": "day",
+    "week": "week",
+    "weeks": "week",
+    "month": "month",
+    "months": "month",
+    "year": "year",
+    "years": "year",
 }
+PREFIX_WORD_RE = re.compile(r"([A-Za-z]+)(?:-|\s+)?$")
+AFTER_WORD_RE = re.compile(r"[ \t]+([A-Za-z][A-Za-z0-9_-]*)")
+QUANTITY_STOP_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "for",
+        "from",
+        "has",
+        "have",
+        "in",
+        "into",
+        "is",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "to",
+        "was",
+        "were",
+        "with",
+    }
+)
+QUANTITY_MODIFIERS = frozenset(
+    {
+        "active",
+        "additional",
+        "annual",
+        "average",
+        "concurrent",
+        "context",
+        "daily",
+        "extra",
+        "fewer",
+        "less",
+        "max",
+        "maximum",
+        "min",
+        "minimum",
+        "monthly",
+        "more",
+        "new",
+        "open",
+        "peak",
+        "total",
+        "unique",
+    }
+)
+NON_IDENTIFIER_PREFIXES = frozenset(
+    {
+        *QUANTITY_STOP_WORDS,
+        "about",
+        "across",
+        "after",
+        "around",
+        "approximately",
+        "before",
+        "between",
+        "during",
+        "nearly",
+        "over",
+        "per",
+        "roughly",
+        "under",
+        "up",
+    }
+)
 
 INSIGHTS_INSTRUCTIONS = (
     "The user message is JSON listing today's selected AI stories with their rank, "
@@ -56,26 +175,91 @@ INSIGHTS_INSTRUCTIONS = (
 )
 
 
-def extract_measurements(text: str) -> list[tuple[str, str | None]]:
-    """Extract normalized (number, unit) pairs from text, reusing Clairic patterns."""
-    values: list[tuple[str, str | None]] = []
+@dataclass(frozen=True)
+class Measurement:
+    value: str
+    unit: str | None
+    prefix: str | None
+    quantity: frozenset[str]
+
+
+def _singularize(word: str) -> str:
+    lower = word.casefold()
+    if len(lower) > 3 and lower.endswith("ies"):
+        return lower[:-3] + "y"
+    if len(lower) > 3 and lower.endswith("ses"):
+        return lower[:-2]
+    if len(lower) > 2 and lower.endswith("s") and not lower.endswith(("ss", "is")):
+        return lower[:-1]
+    return lower
+
+
+def _match_unit(text: str, pos: int) -> tuple[str | None, int]:
+    unit_match = UNIT.match(text, pos)
+    if unit_match is not None:
+        suffix = unit_match[1]
+        return INSIGHT_UNIT_ALIASES.get(suffix, suffix), unit_match.end()
+    scale_match = SCALE_UNIT.match(text, pos)
+    if scale_match is not None:
+        compact = scale_match[1]
+        if compact is not None:
+            mapped = COMPACT_SCALE_MAP.get(compact)
+            if mapped is not None:
+                return mapped, scale_match.end()
+            return None, pos
+        word_unit = scale_match[2].casefold()
+        return INSIGHT_UNIT_ALIASES.get(word_unit, word_unit), scale_match.end()
+    return None, pos
+
+
+def _extract_after_quantity(text: str, pos: int, *, is_source: bool) -> frozenset[str]:
+    words: list[str] = []
+    cursor = pos
+    while len(words) < 2:
+        match = AFTER_WORD_RE.match(text, cursor)
+        if match is None:
+            break
+        raw_word = match.group(1)
+        lower = raw_word.casefold()
+        if lower in QUANTITY_STOP_WORDS:
+            break
+        words.append(_singularize(raw_word))
+        cursor = match.end()
+        if not is_source and len(words) == 1 and lower not in QUANTITY_MODIFIERS:
+            break
+    return frozenset(words)
+
+
+def extract_grounded_measurements(
+    text: str, *, is_source: bool = False
+) -> list[Measurement]:
+    """Extract normalized measurements with scale/unit, identifier prefix, and quantity."""
+    values: list[Measurement] = []
     for number in NUMBERS.finditer(text):
         raw = number[0]
-        if (
-            raw[0] in "+−-"
-            and number.start() > 0
-            and text[number.start() - 1].isalnum()
-        ):
+        start = number.start()
+        if raw[0] in "+−-" and start > 0 and text[start - 1].isalnum():
             raw = raw[1:]
-        unit_match = UNIT.match(text, number.end())
-        if unit_match is not None:
-            suffix = unit_match[1]
-        else:
-            scale_match = SCALE_UNIT.match(text, number.end())
-            suffix = (scale_match[1] or scale_match[2]) if scale_match else None
+            start += 1
+        unit, unit_end = _match_unit(text, number.end())
         normalized = raw.replace(",", "").replace("−", "-")
-        values.append((normalized, INSIGHT_UNIT_ALIASES.get(suffix, suffix)))
+        prefix_match = PREFIX_WORD_RE.search(text[:start])
+        prefix = prefix_match.group(1).casefold() if prefix_match else None
+        quantity = _extract_after_quantity(text, unit_end, is_source=is_source)
+        values.append(
+            Measurement(
+                value=normalized,
+                unit=unit,
+                prefix=prefix,
+                quantity=quantity,
+            )
+        )
     return values
+
+
+def extract_measurements(text: str) -> list[tuple[str, str | None]]:
+    """Extract normalized (number, unit) pairs from text, reusing Clairic patterns."""
+    return [(item.value, item.unit) for item in extract_grounded_measurements(text)]
 
 
 def build_insights_input(briefing: dict[str, Any]) -> dict[str, Any]:
@@ -107,16 +291,44 @@ def build_insights_input(briefing: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _story_grounded_measurements(story: dict[str, Any]) -> set[tuple[str, str | None]]:
+def _story_grounded_measurements(story: dict[str, Any]) -> list[Measurement]:
     """Collect grounded numeric measurements from a story's title and verified Clairic detail."""
-    grounded: set[tuple[str, str | None]] = set()
+    grounded: list[Measurement] = []
     title = story.get("title")
     if isinstance(title, str):
-        grounded.update(extract_measurements(title))
+        grounded.extend(extract_grounded_measurements(title, is_source=True))
     clairic = story.get("clairic_detail")
     if isinstance(clairic, dict) and isinstance(clairic.get("text"), str):
-        grounded.update(extract_measurements(clairic["text"]))
+        grounded.extend(extract_grounded_measurements(clairic["text"], is_source=True))
     return grounded
+
+
+def _is_measurement_grounded(
+    candidate: Measurement, sources: list[Measurement]
+) -> bool:
+    """Require value, scale/unit, and identifier/measured-quantity alignment."""
+    for source in sources:
+        if candidate.value != source.value or candidate.unit != source.unit:
+            continue
+        if candidate.unit is None:
+            # Bare numbers must match either an identical named identifier (e.g. MedGemma 2)
+            # or an explicitly grounded measured quantity (e.g. 10 nodes, 8800 documents).
+            if (
+                candidate.prefix is not None
+                and candidate.prefix == source.prefix
+                and candidate.prefix not in NON_IDENTIFIER_PREFIXES
+            ):
+                return True
+            if candidate.quantity and candidate.quantity <= source.quantity:
+                return True
+            continue
+        if candidate.unit in SCALE_UNITS:
+            # Magnitude scales (K/M/B/T) must preserve the measured quantity when one is stated.
+            if not candidate.quantity or candidate.quantity <= source.quantity:
+                return True
+            continue
+        return True
+    return False
 
 
 def validate_insights(briefing: dict[str, Any], bullets: Any) -> list[str] | None:
@@ -158,12 +370,15 @@ def validate_insights(briefing: dict[str, Any], bullets: Any) -> list[str] | Non
         if not any(char.isalpha() for char in prose_only):
             return None
 
-        bullet_measurements = extract_measurements(prose_only)
+        bullet_measurements = extract_grounded_measurements(prose_only, is_source=False)
         if bullet_measurements:
-            allowed: set[tuple[str, str | None]] = set()
+            allowed: list[Measurement] = []
             for rank in set(cited_ranks):
-                allowed.update(_story_grounded_measurements(stories_by_rank[rank]))
-            if any(item not in allowed for item in bullet_measurements):
+                allowed.extend(_story_grounded_measurements(stories_by_rank[rank]))
+            if any(
+                not _is_measurement_grounded(item, allowed)
+                for item in bullet_measurements
+            ):
                 return None
 
         validated.append(bullet)

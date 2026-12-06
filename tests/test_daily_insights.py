@@ -155,6 +155,47 @@ class DailyInsightsTest(unittest.TestCase):
                 "MiniMax M4 reduces object storage reads by 85% [#4].",
                 "MedGemma 2 targets health AI developers [#2].",
             ],
+            # Version number "MedGemma 2" must not ground a fabricated usage metric
+            [
+                "MedGemma processes 2 million requests [#2].",
+                "Molmo 3 brings 3D understanding to vision-language models [#3].",
+            ],
+            # Bare version number must not ground fabricated counts or time units
+            [
+                "MedGemma serves 2 users [#2].",
+                "Molmo 3 brings 3D understanding to vision-language models [#3].",
+            ],
+            [
+                "MedGemma uses 2 tokens [#2].",
+                "Molmo 3 brings 3D understanding to vision-language models [#3].",
+            ],
+            [
+                "MedGemma took 2 days [#2].",
+                "Molmo 3 brings 3D understanding to vision-language models [#3].",
+            ],
+            [
+                "MedGemma 2 handles 2% more queries [#2].",
+                "Molmo 3 brings 3D understanding to vision-language models [#3].",
+            ],
+            # Matching scale ("1M" / "1 million") but fabricated measured quantity
+            [
+                "MiniMax M4 handles 1 million requests [#4].",
+                "MedGemma 2 targets health AI developers [#2].",
+            ],
+            # Matching bare count ("8800" / "10") but wrong measured quantity
+            [
+                "Olmo RLVR trained on 8800 tokens [#10].",
+                "MedGemma 2 targets health AI developers [#2].",
+            ],
+            [
+                "JuiceFS P2P warms 10 datasets [#7].",
+                "MedGemma 2 targets health AI developers [#2].",
+            ],
+            # Matching scale ("19.8M" / "19.8 million") but wrong measured quantity
+            [
+                "Olmo RLVR served 19.8 million users [#10].",
+                "MedGemma 2 targets health AI developers [#2].",
+            ],
         ]
         for candidate in cases:
             with self.subTest(candidate=candidate):
@@ -353,14 +394,30 @@ class DailyInsightsTest(unittest.TestCase):
         self.assertEqual(render_insights_markdown([], self.briefing), "")
         self.assertEqual(render_insights_markdown(None, self.briefing), "")
 
+    def test_accepts_word_scale_matching_grounded_quantity(self) -> None:
+        bullets = [
+            "MiniMax M4 scales to 2.74 trillion parameters and 66 billion active parameters [#4].",
+            "Olmo RLVR copies trained on 19.8 million tokens across 8,800 documents [#10].",
+        ]
+        self.assertEqual(validate_insights(self.briefing, bullets), bullets)
+
     def test_extract_measurements_handles_hyphenated_names_and_units(self) -> None:
         self.assertEqual(
             extract_measurements("Qwen4-35B-A3B and Kanana-2-audio-encoder"),
             [("4", None), ("35", "B"), ("3", "B"), ("2", None)],
         )
         self.assertEqual(
-            extract_measurements("4.7 times faster, -15%, 100GiB, 2.74T"),
-            [("4.7", "x"), ("-15", "%"), ("100", "GiB"), ("2.74", "T")],
+            extract_measurements(
+                "4.7 times faster, -15%, 100GiB, 2.74 trillion, 2 million requests, 3D"
+            ),
+            [
+                ("4.7", "x"),
+                ("-15", "%"),
+                ("100", "GiB"),
+                ("2.74", "T"),
+                ("2", "M"),
+                ("3", "D"),
+            ],
         )
 
 
