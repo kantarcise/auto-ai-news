@@ -397,8 +397,17 @@ def compare(
         raise ValueError("Rules selection differs from captured baseline")
     captured_alternates = snapshot["policies"]["frontier"].get("alternate_coverage")
     baseline_alternates = alternate_coverage(baseline)
-    if captured_alternates is not None and baseline_alternates != captured_alternates:
-        raise ValueError("Rules alternate coverage differs from capture")
+    if captured_alternates is not None:
+        normalized_baseline = [
+            {"representative_url": entry["representative_url"], "urls": entry["urls"]}
+            for entry in baseline_alternates
+        ]
+        normalized_captured = [
+            {"representative_url": entry["representative_url"], "urls": entry["urls"]}
+            for entry in captured_alternates
+        ]
+        if normalized_baseline != normalized_captured:
+            raise ValueError("Rules alternate coverage differs from capture")
     source_diagnostics = [
         tuple(row) for row in snapshot["model_comparison"]["collection_diagnostics"]
     ]

@@ -23,6 +23,7 @@ VALID_CONTENT_PROVENANCES = frozenset(
     {
         "rss_content",
         "atom_content",
+        "summary",
         "article_body",
         "extracted_body",
         "partial_body",
@@ -41,6 +42,7 @@ REQUIRED_TOP_LEVEL_KEYS = frozenset(
         "selection",
         "model",
         "policy",
+        "history_enabled",
         "stories",
         "catch_up",
         "previous_report_dates",
@@ -90,31 +92,49 @@ def _require_non_empty_str(value: Any, name: str) -> str:
 
 def _validate_http_url(value: Any, name: str) -> str:
     url = _require_non_empty_str(value, name)
+    if any(char.isspace() or not char.isprintable() for char in url):
+        raise ValueError(f"{name} must not contain whitespace or control characters")
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         raise ValueError(f"{name} must be an http(s) URL")
     return url
 
 
-def _validate_aware_iso_timestamp(value: Any, name: str) -> dt.datetime:
+def _validate_utc_timestamp(value: Any, name: str) -> dt.datetime:
     text = _require_non_empty_str(value, name)
+    iso = text[:-1] + "+00:00" if text.endswith("Z") else text
     try:
-        parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = dt.datetime.fromisoformat(iso)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a valid ISO-8601 UTC timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{name} must be timezone-aware")
+    if parsed.utcoffset() != dt.timedelta(0):
+        raise ValueError(f"{name} must be in UTC")
+    return parsed
+
+
+def _normalize_to_utc_iso(value: Any, name: str) -> str:
+    text = _require_non_empty_str(value, name)
+    iso = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        parsed = dt.datetime.fromisoformat(iso)
     except ValueError as exc:
         raise ValueError(f"{name} must be a valid ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{name} must be timezone-aware")
-    return parsed
+    return parsed.astimezone(dt.UTC).isoformat()
 
 
 def _validate_iso_date(value: Any, name: str) -> dt.date:
     text = _require_non_empty_str(value, name)
-    if len(text) != 10:
-        raise ValueError(f"{name} must be YYYY-MM-DD")
     try:
-        return dt.date.fromisoformat(text)
+        parsed = dt.date.fromisoformat(text)
     except ValueError as exc:
         raise ValueError(f"{name} must be a valid YYYY-MM-DD date") from exc
+    if parsed.isoformat() != text:
+        raise ValueError(f"{name} must be YYYY-MM-DD")
+    return parsed
 
 
 def _validate_evidence_stats(stats: Any, prefix: str) -> None:
@@ -140,9 +160,11 @@ def _validate_evidence_stats(stats: Any, prefix: str) -> None:
         raise ValueError(f"{prefix}.evidence_stats.truncated must be a boolean")
 
 
-def _validate_answers(answers: Any, prefix: str) -> None:
+def _validate_answers(answers: Any, prefix: str, *, selection: str) -> None:
     if answers is None:
         return
+    if selection != "model-assisted":
+        raise ValueError(f"{prefix}.answers must be null when selection is {selection}")
     if not isinstance(answers, dict):
         raise TypeError(f"{prefix}.answers must be a mapping or null")
     expected_keys = {"ai_subject", "engineering_detail", "article_type"}
@@ -170,13 +192,17 @@ def _validate_clairic_detail(detail: Any, prefix: str) -> None:
         raise ValueError(f"{prefix}.clairic_detail.english_rendering must be a boolean")
 
 
-def _validate_story(story: Any, index: int) -> None:
+def _validate_story(story: Any, index: int, *, selection: str) -> None:
     prefix = f"stories[{index}]"
     if not isinstance(story, dict):
         raise TypeError(f"{prefix} must be a mapping")
-    missing = REQUIRED_STORY_KEYS - set(story.keys())
-    if missing:
-        raise ValueError(f"{prefix} missing keys: {sorted(missing)}")
+    keys = set(story.keys())
+    if keys != REQUIRED_STORY_KEYS:
+        missing = sorted(REQUIRED_STORY_KEYS - keys)
+        extra = sorted(keys - REQUIRED_STORY_KEYS)
+        raise ValueError(
+            f"{prefix} keys mismatch (missing={missing}, unexpected={extra})"
+        )
     if story["id"] is not None:
         _require_non_bool_int(story["id"], f"{prefix}.id", minimum=0)
     _require_non_bool_int(story["rank"], f"{prefix}.rank", minimum=1)
@@ -190,7 +216,7 @@ def _validate_story(story: Any, index: int) -> None:
     if story["category"] not in VALID_CATEGORIES:
         raise ValueError(f"{prefix}.category is invalid")
     if story["published"] is not None:
-        _validate_aware_iso_timestamp(story["published"], f"{prefix}.published")
+        _validate_utc_timestamp(story["published"], f"{prefix}.published")
     score = story["rank_score"]
     if (
         type(score) not in (int, float)
@@ -209,7 +235,7 @@ def _validate_story(story: Any, index: int) -> None:
     if story["content_provenance"] not in VALID_CONTENT_PROVENANCES:
         raise ValueError(f"{prefix}.content_provenance is invalid")
     _validate_evidence_stats(story["evidence_stats"], prefix)
-    _validate_answers(story["answers"], prefix)
+    _validate_answers(story["answers"], prefix, selection=selection)
     alternates = story["alternate_coverage"]
     if not isinstance(alternates, list):
         raise TypeError(f"{prefix}.alternate_coverage must be a list")
@@ -231,9 +257,13 @@ def validate_briefing(data: Any) -> dict[str, Any]:
     """Validate a briefing.json payload and return it if valid."""
     if not isinstance(data, dict):
         raise TypeError("briefing must be a mapping")
-    missing = REQUIRED_TOP_LEVEL_KEYS - set(data.keys())
-    if missing:
-        raise ValueError(f"briefing missing required keys: {sorted(missing)}")
+    keys = set(data.keys())
+    if keys != REQUIRED_TOP_LEVEL_KEYS:
+        missing = sorted(REQUIRED_TOP_LEVEL_KEYS - keys)
+        extra = sorted(keys - REQUIRED_TOP_LEVEL_KEYS)
+        raise ValueError(
+            f"briefing keys mismatch (missing={missing}, unexpected={extra})"
+        )
     if (
         _require_non_bool_int(data["schema_version"], "schema_version")
         != SCHEMA_VERSION
@@ -241,25 +271,48 @@ def validate_briefing(data: Any) -> dict[str, Any]:
         raise ValueError(
             f"Unsupported briefing schema_version: {data['schema_version']}"
         )
-    _validate_aware_iso_timestamp(data["generated_at"], "generated_at")
+    _validate_utc_timestamp(data["generated_at"], "generated_at")
     _validate_iso_date(data["report_date"], "report_date")
     _require_non_bool_int(data["lookback_hours"], "lookback_hours", minimum=1)
-    if data["selection"] not in VALID_SELECTIONS:
-        raise ValueError(f"Invalid selection mode: {data['selection']}")
-    if data["model"] is not None:
+    selection = data["selection"]
+    if selection not in VALID_SELECTIONS:
+        raise ValueError(f"Invalid selection mode: {selection}")
+    if selection == "model-assisted":
         _require_non_empty_str(data["model"], "model")
-    if data["policy"] is not None:
         _require_non_empty_str(data["policy"], "policy")
+    else:
+        if data["model"] is not None:
+            raise ValueError(f"model must be null when selection is {selection}")
+        if data["policy"] is not None:
+            raise ValueError(f"policy must be null when selection is {selection}")
+    if type(data["history_enabled"]) is not bool:
+        raise ValueError("history_enabled must be a boolean")
 
     stories = data["stories"]
     if not isinstance(stories, list):
         raise TypeError("stories must be a list")
+    seen_canonical: set[str] = set()
+    seen_ids: set[int] = set()
     for index, story in enumerate(stories):
-        _validate_story(story, index)
+        _validate_story(story, index, selection=selection)
+        if story["rank"] != index + 1:
+            raise ValueError(
+                f"stories[{index}].rank must be sequential ({index + 1}, got {story['rank']})"
+            )
+        if story["canonical_url"] in seen_canonical:
+            raise ValueError(
+                f"Duplicate canonical_url in stories: {story['canonical_url']}"
+            )
+        seen_canonical.add(story["canonical_url"])
+        if story["id"] is not None:
+            if story["id"] in seen_ids:
+                raise ValueError(f"Duplicate story id: {story['id']}")
+            seen_ids.add(story["id"])
 
     catch_up = data["catch_up"]
     if not isinstance(catch_up, list):
         raise TypeError("catch_up must be a list")
+    seen_catch_up: set[str] = set()
     for index, entry in enumerate(catch_up):
         prefix = f"catch_up[{index}]"
         if not isinstance(entry, dict):
@@ -281,9 +334,12 @@ def validate_briefing(data: Any) -> dict[str, Any]:
         )
         if canonical != canonicalize_url(url):
             raise ValueError(f"{prefix}.canonical_url does not match url")
+        if canonical in seen_catch_up:
+            raise ValueError(f"Duplicate canonical_url in catch_up: {canonical}")
+        seen_catch_up.add(canonical)
         _require_non_empty_str(entry["source"], f"{prefix}.source")
         if entry["published"] is not None:
-            _validate_aware_iso_timestamp(entry["published"], f"{prefix}.published")
+            _validate_utc_timestamp(entry["published"], f"{prefix}.published")
         _validate_iso_date(
             entry["previous_report_date"], f"{prefix}.previous_report_date"
         )
@@ -311,7 +367,9 @@ def validate_briefing(data: Any) -> dict[str, Any]:
     if not isinstance(receipt_urls, list):
         raise TypeError("receipt_urls must be a list")
     for index, url in enumerate(receipt_urls):
-        _validate_http_url(url, f"receipt_urls[{index}]")
+        validated = _validate_http_url(url, f"receipt_urls[{index}]")
+        if validated != canonicalize_url(validated):
+            raise ValueError(f"receipt_urls[{index}] must be canonical")
 
     return data
 
@@ -340,7 +398,13 @@ def build_briefing_from_comparison(
     receipt_urls: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build a validated, sanitized briefing.json dict from frozen capture + comparison result."""
-    use_candidate = selection == "model-assisted" and result.get("status") == "complete"
+    if selection not in VALID_SELECTIONS:
+        raise ValueError(f"Invalid selection mode: {selection}")
+    if selection == "model-assisted" and result.get("status") != "complete":
+        raise ValueError(
+            "selection='model-assisted' requires a completed comparison result"
+        )
+    use_candidate = selection == "model-assisted"
     selected_rows = (
         result["candidate_selected"] if use_candidate else result["baseline_selected"]
     )
@@ -370,13 +434,20 @@ def build_briefing_from_comparison(
                     "article_type": ans["article_type"],
                 }
 
+    collection = snapshot["collection"]
     stories: list[dict[str, Any]] = []
     for rank, (row_id, meta) in enumerate(
         zip(selected_ids, selected_rows, strict=True), 1
     ):
-        collection_row = snapshot["collection"][row_id]
+        _require_non_bool_int(row_id, "selected_ids", minimum=0)
+        collection_row = collection[row_id]
         frozen = collection_row["comparison_candidate"]
         url = meta["url"]
+        published = (
+            _normalize_to_utc_iso(meta["published"], "published")
+            if meta.get("published") is not None
+            else None
+        )
         stories.append(
             {
                 "id": row_id,
@@ -387,7 +458,7 @@ def build_briefing_from_comparison(
                 "source": meta["source"],
                 "publisher": meta["publisher"],
                 "category": meta["category"],
-                "published": meta["published"],
+                "published": published,
                 "rank_score": frozen["rank_score"],
                 "stars": frozen["stars"],
                 "word_count": frozen["word_count"],
@@ -401,27 +472,54 @@ def build_briefing_from_comparison(
             }
         )
 
-    generated_dt = _validate_aware_iso_timestamp(
-        snapshot["captured_at"], "captured_at"
-    ).astimezone(dt.UTC)
-    report_date = generated_dt.date().isoformat()
+    generated_iso = _normalize_to_utc_iso(snapshot["captured_at"], "captured_at")
+    report_date = dt.datetime.fromisoformat(generated_iso).date().isoformat()
 
-    history = snapshot.get("publication_history") or {}
-    catch_up: list[dict[str, Any]] = []
+    history = snapshot.get("publication_history")
+    history_enabled = history is not None
+    history_map = history or {}
+
+    catch_up_by_canonical: dict[str, dict[str, Any]] = {}
     for item in snapshot.get("previously_included", []):
-        catch_up.append(
-            {
-                "title": item["title"],
-                "url": item["url"],
-                "canonical_url": canonicalize_url(item["url"]),
-                "source": item["source"],
-                "published": item.get("published"),
-                "previous_report_date": item["previous_report_date"],
-            }
+        canonical = canonicalize_url(item["url"])
+        pub_raw = item.get("published")
+        pub_utc = (
+            _normalize_to_utc_iso(pub_raw, "previously_included.published")
+            if pub_raw is not None
+            else None
         )
+        candidate_entry = {
+            "title": item["title"],
+            "url": item["url"],
+            "canonical_url": canonical,
+            "source": item["source"],
+            "published": pub_utc,
+            "previous_report_date": item["previous_report_date"],
+        }
+        existing = catch_up_by_canonical.get(canonical)
+        if (
+            existing is None
+            or candidate_entry["previous_report_date"]
+            > existing["previous_report_date"]
+        ):
+            catch_up_by_canonical[canonical] = candidate_entry
+    catch_up = list(catch_up_by_canonical.values())
 
     raw_diags = result.get("diagnostics", {}).get(alt_key, [])
-    diagnostics = [{"source": src, "message": msg} for src, msg in raw_diags]
+    diagnostics = []
+    for src, msg in raw_diags:
+        if history_enabled and msg.startswith("Selection: Previously published on "):
+            continue
+        clean_msg = (
+            msg.strip() if isinstance(msg, str) and msg.strip() else "Unavailable."
+        )
+        diagnostics.append({"source": src, "message": clean_msg})
+
+    legacy_release_count = _require_non_bool_int(
+        history_map.get("legacy_release_count", 0),
+        "legacy_release_count",
+        minimum=0,
+    )
 
     if receipt_urls is None:
         collected_urls = [story["canonical_url"] for story in stories]
@@ -437,16 +535,17 @@ def build_briefing_from_comparison(
 
     briefing = {
         "schema_version": SCHEMA_VERSION,
-        "generated_at": generated_dt.isoformat(),
+        "generated_at": generated_iso,
         "report_date": report_date,
         "lookback_hours": snapshot["lookback_hours"],
         "selection": selection,
         "model": model if use_candidate else None,
         "policy": policy if use_candidate else None,
+        "history_enabled": history_enabled,
         "stories": stories,
         "catch_up": catch_up,
-        "previous_report_dates": list(history.get("report_dates", [])),
-        "legacy_release_count": int(history.get("legacy_release_count", 0)),
+        "previous_report_dates": list(history_map.get("report_dates", [])),
+        "legacy_release_count": legacy_release_count,
         "diagnostics": diagnostics,
         "receipt_urls": final_receipt_urls,
     }
@@ -457,13 +556,21 @@ def build_minimal_briefing(
     baseline_text: str,
     *,
     selection: str,
+    model: str | None = None,
+    policy: str | None = None,
     generated_at: dt.datetime | None = None,
     lookback_hours: int = 72,
 ) -> dict[str, Any]:
-    """Build a valid fallback/rules briefing when no frozen snapshot is available."""
-    now = (generated_at or dt.datetime.now(dt.UTC)).astimezone(dt.UTC)
+    """Build a valid minimal briefing when no frozen snapshot is available."""
+    if generated_at is not None:
+        if generated_at.tzinfo is None or generated_at.utcoffset() is None:
+            raise ValueError("generated_at must be timezone-aware")
+        now = generated_at.astimezone(dt.UTC)
+    else:
+        now = dt.datetime.now(dt.UTC)
     report_date = now.date().isoformat()
     receipt_urls: list[str] = []
+    history_enabled = False
     receipts = RECEIPT.findall(baseline_text)
     if len(receipts) == 1:
         try:
@@ -472,6 +579,7 @@ def build_minimal_briefing(
             receipt_urls = sorted(
                 {canonicalize_url(url) for url in receipt["urls"] if url}
             )
+            history_enabled = True
         except (ValueError, KeyError, TypeError, json.JSONDecodeError):
             pass
     return validate_briefing(
@@ -481,8 +589,9 @@ def build_minimal_briefing(
             "report_date": report_date,
             "lookback_hours": lookback_hours,
             "selection": selection,
-            "model": None,
-            "policy": None,
+            "model": model if selection == "model-assisted" else None,
+            "policy": policy if selection == "model-assisted" else None,
+            "history_enabled": history_enabled,
             "stories": [],
             "catch_up": [],
             "previous_report_dates": [],
@@ -493,21 +602,24 @@ def build_minimal_briefing(
     )
 
 
-def load_briefing(path: Path) -> dict[str, Any]:
-    return validate_briefing(json.loads(path.read_text(encoding="utf-8")))
+def load_briefing(path: Path | str) -> dict[str, Any]:
+    return validate_briefing(json.loads(Path(path).read_text(encoding="utf-8")))
 
 
-def write_briefing(path: Path, data: dict[str, Any]) -> None:
+def write_briefing(path: Path | str, data: dict[str, Any]) -> None:
+    target = Path(path)
     validated = validate_briefing(data)
-    serialized = json.dumps(validated, indent=2, ensure_ascii=False) + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = (
+        json.dumps(validated, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
+        mode="w", encoding="utf-8", dir=target.parent, delete=False
     ) as tmp:
         tmp_path = Path(tmp.name)
         try:
             tmp.write(serialized)
             tmp.close()
-            tmp_path.replace(path)
+            tmp_path.replace(target)
         finally:
             tmp_path.unlink(missing_ok=True)

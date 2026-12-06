@@ -90,8 +90,21 @@ def select_report_with_briefing(
                 for decision in result["decisions"]
             ],
         }
+        history = snapshot.get("publication_history")
         if result["status"] != "complete":
             status["selection"] = "rules-fallback"
+            fallback_receipt_urls = None
+            if history is not None:
+                day = comparison.aware_date(snapshot["captured_at"]).date().isoformat()
+                if history.get("report_date") == day:
+                    urls = list(history.get("published", {}).get(day, []))
+                    urls.extend(row["url"] for row in result["baseline_selected"])
+                    urls.extend(
+                        url
+                        for row in result["alternate_coverage"]["baseline"]
+                        for url in row["urls"]
+                    )
+                    fallback_receipt_urls = [canonicalize_url(url) for url in urls]
             try:
                 briefing = briefing_schema.build_briefing_from_comparison(
                     snapshot,
@@ -99,6 +112,7 @@ def select_report_with_briefing(
                     selection="rules-fallback",
                     model=None,
                     policy=None,
+                    receipt_urls=fallback_receipt_urls,
                 )
             except (ValueError, TypeError, KeyError):
                 briefing = briefing_schema.build_minimal_briefing(
@@ -106,7 +120,6 @@ def select_report_with_briefing(
                 )
             return rules_fallback(baseline), status, briefing
         text = result["candidate_report"]
-        history = snapshot.get("publication_history")
         receipt_urls = None
         if history is not None:
             day = comparison.aware_date(snapshot["captured_at"]).date().isoformat()
@@ -132,7 +145,10 @@ def select_report_with_briefing(
             )
         except (ValueError, TypeError, KeyError):
             briefing = briefing_schema.build_minimal_briefing(
-                text, selection="model-assisted"
+                text,
+                selection="model-assisted",
+                model=model,
+                policy=comparison.POLICY_VERSION,
             )
         return text, status, briefing
     except (AssessmentError, ValueError, TypeError, KeyError, OSError, RuntimeError):
@@ -209,6 +225,8 @@ def main(argv=None):
             ),
         )
     status["recorded_at"] = datetime.now(UTC).isoformat()
+    if args.briefing_output:
+        briefing = briefing_schema.validate_briefing(briefing)
     args.output.write_text(text, encoding="utf-8")
     args.status_output.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     if args.briefing_output:

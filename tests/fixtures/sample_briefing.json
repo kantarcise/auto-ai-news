@@ -6,6 +6,7 @@
   "selection": "model-assisted",
   "model": "@cf/cloudflare/clef",
   "policy": "content-shadow-v1",
+  "history_enabled": true,
   "stories": [
     {
       "id": 3946,
@@ -17,11 +18,11 @@
       "publisher": "Databricks",
       "category": "engineering",
       "published": "2026-12-03T16:00:00+00:00",
-      "rank_score": 4.1,
+      "rank_score": 4.0,
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 1120,
         "provenance": "article_body",
@@ -47,11 +48,11 @@
       "publisher": "Google Research",
       "category": "research",
       "published": "2026-12-03T18:00:00+00:00",
-      "rank_score": 4.05,
+      "rank_score": 3.95,
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 1540,
         "provenance": "article_body",
@@ -81,7 +82,7 @@
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "missing",
       "evidence_stats": {
         "word_count": 1890,
         "provenance": "article_body",
@@ -116,7 +117,7 @@
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "missing",
       "evidence_stats": {
         "word_count": 2150,
         "provenance": "article_body",
@@ -149,7 +150,7 @@
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 1350,
         "provenance": "article_body",
@@ -179,10 +180,10 @@
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "missing",
       "evidence_stats": {
         "word_count": 48,
-        "provenance": "feed_summary",
+        "provenance": "public_preview",
         "completeness": "partial",
         "truncated": false
       },
@@ -242,7 +243,7 @@
       "stars": 4,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 1410,
         "provenance": "article_body",
@@ -272,7 +273,7 @@
       "stars": 3,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 1680,
         "provenance": "article_body",
@@ -302,7 +303,7 @@
       "stars": 3,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
         "word_count": 2300,
         "provenance": "article_body",
@@ -335,11 +336,11 @@
       "stars": 3,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
-        "word_count": 0,
+        "word_count": 4,
         "provenance": "title_only",
-        "completeness": "partial",
+        "completeness": "unknown",
         "truncated": false
       },
       "answers": {
@@ -455,11 +456,11 @@
       "stars": 2,
       "word_count": 0,
       "read_minutes": null,
-      "content_provenance": "unavailable",
+      "content_provenance": "summary",
       "evidence_stats": {
-        "word_count": 0,
+        "word_count": 9,
         "provenance": "title_only",
-        "completeness": "partial",
+        "completeness": "unknown",
         "truncated": false
       },
       "answers": {
