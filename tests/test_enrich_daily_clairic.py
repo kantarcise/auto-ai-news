@@ -4,7 +4,13 @@ import urllib.error
 from unittest.mock import MagicMock, Mock
 
 from scripts import production_model_report
-from scripts.enrich_daily_clairic import enrich, request_english, validated_english
+from scripts.enrich_daily_clairic import (
+    MAX_UNKNOWN_USAGE_ERRORS,
+    UNKNOWN_USAGE_TOKEN_RESERVE,
+    enrich,
+    request_english,
+    validated_english,
+)
 from scripts.generate_report import markdown_link
 from scripts.preview_clairic import read_response
 from scripts.publication_history import receipt_comment
@@ -130,6 +136,7 @@ class DailyClairicTest(unittest.TestCase):
                 "input_tokens": 1500,
                 "passes": 15,
                 "stop": "budget",
+                "unknown_usage_errors": 0,
                 "english_attempts": 15,
                 "english_checks": 15,
                 "english_rendered": 0,
@@ -154,22 +161,78 @@ class DailyClairicTest(unittest.TestCase):
         self.assertEqual(status["input_tokens"], 32_000)
         self.assertEqual(status["stop"], "budget")
 
-    def test_skips_ineligible_and_stops_on_unknown_usage(self):
+    def test_skips_ineligible_and_continues_past_single_unknown_usage_error(self):
         report, snapshot, selection, _ = report_inputs(4)
         selection["decisions"][0]["answers"]["engineering_detail"] = "no"
         extract = Mock(
             side_effect=[
                 ({"input_tokens": 200, "passes": 1}, {}, None),
                 urllib.error.HTTPError("https://example.com", 429, "", None, None),
+                (
+                    {"input_tokens": 300, "passes": 1},
+                    {"detail": ("The board has 32 GB per GPU.", "source context")},
+                    None,
+                ),
+            ]
+        )
+        updated, status = enrich(
+            report, snapshot, selection, extract, translate=unchanged, verify=approved
+        )
+        self.assertIn("Source detail (Clairic)", updated)
+        self.assertEqual(status["attempts"], 3)
+        self.assertEqual(status["shown"], 1)
+        self.assertEqual(status["input_tokens"], 500)
+        self.assertEqual(status["unknown_usage_errors"], 1)
+        self.assertIsNone(status["stop"])
+
+    def test_stops_cleanly_at_unknown_usage_error_cap(self):
+        report, snapshot, selection, _ = report_inputs(5)
+        extract = Mock(
+            side_effect=[
+                ({"input_tokens": 200, "passes": 1}, {}, None),
+                urllib.error.HTTPError("https://example.com", 429, "", None, None),
+                (
+                    {"input_tokens": 300, "passes": 1},
+                    {"detail": ("The board has 32 GB per GPU.", "source context")},
+                    None,
+                ),
+                TimeoutError("provider timeout"),
+                ({"input_tokens": 100, "passes": 1}, {}, None),
+            ]
+        )
+        updated, status = enrich(
+            report, snapshot, selection, extract, translate=unchanged, verify=approved
+        )
+        self.assertIn("Source detail (Clairic)", updated)
+        self.assertEqual(extract.call_count, 4)
+        self.assertEqual(status["attempts"], 4)
+        self.assertEqual(status["shown"], 1)
+        self.assertEqual(status["input_tokens"], 500)
+        self.assertEqual(status["unknown_usage_errors"], MAX_UNKNOWN_USAGE_ERRORS)
+        self.assertEqual(status["stop"], "request_usage_unknown")
+
+    def test_unknown_usage_token_reserve_enforces_token_stop(self):
+        report, snapshot, selection, _ = report_inputs(4)
+        extract = Mock(
+            side_effect=[
+                (
+                    {"input_tokens": 30_000 - UNKNOWN_USAGE_TOKEN_RESERVE, "passes": 1},
+                    {},
+                    None,
+                ),
+                urllib.error.HTTPError("https://example.com", 429, "", None, None),
+                ({"input_tokens": 100, "passes": 1}, {}, None),
             ]
         )
         updated, status = enrich(
             report, snapshot, selection, extract, translate=unchanged, verify=approved
         )
         self.assertEqual(updated, report)
+        self.assertEqual(extract.call_count, 2)
         self.assertEqual(status["attempts"], 2)
-        self.assertEqual(status["input_tokens"], 200)
-        self.assertEqual(status["stop"], "request_usage_unknown")
+        self.assertEqual(status["input_tokens"], 30_000 - UNKNOWN_USAGE_TOKEN_RESERVE)
+        self.assertEqual(status["unknown_usage_errors"], 1)
+        self.assertEqual(status["stop"], "budget")
 
     def test_rules_fallback_uses_no_clairic(self):
         report, snapshot, selection, _ = report_inputs(1)
