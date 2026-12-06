@@ -79,7 +79,7 @@ def validate_title_gloss(original_title: str, candidate: Any) -> str | None:
         return None
     original_numbers = Counter(numeric_tokens(original_title))
     candidate_numbers = Counter(numeric_tokens(gloss))
-    if original_numbers - candidate_numbers:
+    if original_numbers != candidate_numbers:
         return None
     return gloss
 

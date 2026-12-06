@@ -112,6 +112,10 @@ class TitleGlossValidationTest(unittest.TestCase):
                 "모델 2.5 대 2.5 비교",
                 "Comparing Model 2.5",
             ),
+            (
+                "모델 2 출시",
+                "Model 2 launches with 90% accuracy",
+            ),
         ]
         for original, candidate in cases:
             with self.subTest(candidate=candidate):
