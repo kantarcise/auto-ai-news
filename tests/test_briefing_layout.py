@@ -189,7 +189,12 @@ class BriefingLayoutTests(unittest.TestCase):
             "Also available on: [AI Gateway](https://vercel.com/changelog/qwen4-35b-a3b-now-available-on-ai-gateway) (Vercel)",
             rendered,
         )
-        self.assertIn("MiniMax M4 features 2\\.74T total parameters", rendered)
+        self.assertIn(
+            "Source detail (Clairic, English rendering): MiniMax M4 features 2\\.74T total parameters",
+            rendered,
+        )
+        self.assertIn("★★★★☆ · Google Research · 2026-12-03\n", rendered)
+        self.assertNotIn("Read time unknown", rendered)
         self.assertIn("MAI\\-Transcribe\\-2\\.5 now available on AI Gateway", rendered)
         self.assertNotIn("rules fallback", rendered)
 
@@ -323,7 +328,8 @@ class BriefingLayoutTests(unittest.TestCase):
             r"Lab\_\[Alpha\]\* · Date unknown · ~4 min (extracted body)", rendered
         )
         self.assertIn(
-            r"Uses \*sparse\* routing &amp; &lt;4ms&gt; latency \[p99\]\.", rendered
+            r"Source detail (Clairic, English rendering): Uses \*sparse\* routing &amp; &lt;4ms&gt; latency \[p99\]\.",
+            rendered,
         )
         self.assertIn(
             r"Also published by: [Mirror \[1\] &lt;tag&gt;](https://mirror.example.com/post%281%29)",
@@ -440,6 +446,212 @@ class BriefingLayoutTests(unittest.TestCase):
         )
         self.assertEqual(classify_story_pillar(story), "deep_engineering")
         self.assertIsNone(parse_availability_ping(story["title"]))
+
+    def test_partial_body_reading_time_and_absent_label_omits_separator(self) -> None:
+        briefing = load_briefing(SAMPLE_BRIEFING_PATH)
+        # Simulate #67 enrichment on rank 3 (Molmo 3, id=2096) and extracted_body on rank 1.
+        for story in briefing["stories"]:
+            if story["id"] == 2096:
+                story["word_count"] = 1890
+                story["read_minutes"] = 9
+                story["content_provenance"] = "partial_body"
+            elif story["id"] == 3946:
+                story["word_count"] = 1120
+                story["read_minutes"] = 5
+                story["content_provenance"] = "extracted_body"
+
+        organized = organize_pillars(briefing)
+        rendered = render_pillars_markdown(organized)
+
+        self.assertIn("★★★★☆ · AI2 · 2026-12-03 · ~9+ min (partial body)", rendered)
+        self.assertNotIn("AI2 · 2026-12-03 · ~9 min (feed content)", rendered)
+        self.assertIn(
+            "★★★★☆ · Databricks · 2026-12-03 · ~5 min (extracted body)", rendered
+        )
+        self.assertIn(
+            "★★★★☆ · NAVER D2 · 2026-12-04 · ~15 min (feed content)", rendered
+        )
+        # Rank 6 (FLUX 3.1 Image) has read_minutes=None -> no trailing separator.
+        self.assertIn("★★★★☆ · Black Forest Labs · 2026-12-03\n", rendered)
+        self.assertNotIn("Black Forest Labs · 2026-12-03 ·", rendered)
+
+        # Custom shared formatter hook (for Wave 2 integration) omits separator when None.
+        custom_rendered = render_pillars_markdown(
+            organized,
+            read_time_formatter=lambda s: (
+                "~9+ min (partial)" if s["id"] == 2096 else None
+            ),
+        )
+        self.assertIn("★★★★☆ · AI2 · 2026-12-03 · ~9+ min (partial)", custom_rendered)
+        self.assertIn("★★★★☆ · NAVER D2 · 2026-12-04  \n", custom_rendered)
+        self.assertNotIn("NAVER D2 · 2026-12-04 ·", custom_rendered)
+
+    def test_clairic_detail_attribution_respects_english_rendering_flag(self) -> None:
+        stories = [
+            _make_story(
+                story_id=30,
+                rank=1,
+                title="Introducing Model A",
+                url="https://example.com/model-a",
+                category="frontier_lab",
+                rank_score=4.0,
+                stars=4,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "yes",
+                    "article_type": "research or model release",
+                },
+                clairic_detail={
+                    "text": "Translated summary from source.",
+                    "english_rendering": True,
+                },
+            ),
+            _make_story(
+                story_id=31,
+                rank=2,
+                title="Introducing Model B",
+                url="https://example.com/model-b",
+                category="frontier_lab",
+                rank_score=3.8,
+                stars=4,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "yes",
+                    "article_type": "research or model release",
+                },
+                clairic_detail={
+                    "text": "Original English source detail.",
+                    "english_rendering": False,
+                },
+            ),
+        ]
+        rendered = render_pillars_markdown(organize_pillars(_make_briefing(stories)))
+        self.assertIn(
+            "Source detail (Clairic, English rendering): Translated summary from source\\.",
+            rendered,
+        )
+        self.assertIn(
+            "Source detail (Clairic): Original English source detail\\.",
+            rendered,
+        )
+
+    def test_conflicting_explicit_variants_do_not_roll_up(self) -> None:
+        stories = [
+            _make_story(
+                story_id=40,
+                rank=1,
+                title="Introducing Qwen 4 72B",
+                url="https://qwen.example.com/blog/qwen-4-72b",
+                source="Qwen",
+                category="frontier_lab",
+                rank_score=4.2,
+                stars=4,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "yes",
+                    "article_type": "research or model release",
+                },
+            ),
+            _make_story(
+                story_id=41,
+                rank=2,
+                title="Qwen 4 7B now available on Platform",
+                url="https://platform.example.com/changelog/qwen-4-7b",
+                source="Platform",
+                category="engineering",
+                rank_score=2.0,
+                stars=2,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "no",
+                    "article_type": "announcement or event",
+                },
+            ),
+        ]
+        organized = organize_pillars(_make_briefing(stories))
+        by_key = _pillars_by_key(organized)
+
+        self.assertEqual(organized["rolled_up_count"], 0)
+        self.assertEqual(
+            by_key["launches_and_research"]["stories"][0]["availability_updates"], []
+        )
+        self.assertEqual(
+            [s["id"] for s in by_key["ecosystem_updates"]["stories"]], [41]
+        )
+
+    def test_compatible_variant_rolls_up_and_skips_conflicting_sibling(self) -> None:
+        stories = [
+            _make_story(
+                story_id=50,
+                rank=1,
+                title="Introducing Qwen 4 72B Instruct",
+                url="https://qwen.example.com/blog/qwen-4-72b-instruct",
+                source="Qwen",
+                category="frontier_lab",
+                rank_score=4.4,
+                stars=4,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "yes",
+                    "article_type": "research or model release",
+                },
+            ),
+            _make_story(
+                story_id=51,
+                rank=2,
+                title="Welcome Qwen 4: Open weights for every scale",
+                url="https://qwen.example.com/blog/qwen-4",
+                source="Qwen",
+                category="frontier_lab",
+                rank_score=3.9,
+                stars=4,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "yes",
+                    "article_type": "research or model release",
+                },
+            ),
+            _make_story(
+                story_id=52,
+                rank=3,
+                title="Qwen 4 7B now available on Platform",
+                url="https://platform.example.com/changelog/qwen-4-7b",
+                source="Platform",
+                category="engineering",
+                rank_score=2.1,
+                stars=2,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "no",
+                    "article_type": "announcement or event",
+                },
+            ),
+            _make_story(
+                story_id=53,
+                rank=4,
+                title="Qwen 4 72B Base now available on Platform",
+                url="https://platform.example.com/changelog/qwen-4-72b-base",
+                source="Platform",
+                category="engineering",
+                rank_score=2.0,
+                stars=2,
+                answers={
+                    "ai_subject": "yes",
+                    "engineering_detail": "no",
+                    "article_type": "announcement or event",
+                },
+            ),
+        ]
+        organized = organize_pillars(_make_briefing(stories))
+        by_key = _pillars_by_key(organized)
+        p1_by_id = {s["id"]: s for s in by_key["launches_and_research"]["stories"]}
+
+        # Both 7B and 72B Base conflict with "Qwen 4 72B Instruct", so neither attaches to id=50;
+        # both are compatible with the umbrella "Welcome Qwen 4" release (id=51).
+        self.assertEqual(p1_by_id[50]["availability_updates"], [])
+        self.assertEqual(
+            [u["rank"] for u in p1_by_id[51]["availability_updates"]], [3, 4]
+        )
 
 
 if __name__ == "__main__":

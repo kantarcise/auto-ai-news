@@ -13,6 +13,7 @@ import copy
 import datetime as dt
 import re
 import unicodedata
+from collections.abc import Callable
 from typing import Any
 
 try:
@@ -51,6 +52,13 @@ _PARAM_SIZE_SUFFIX_RE = re.compile(
     r"fp8|fp16|bf16|int4|int8|gguf|api))+$",
     re.IGNORECASE,
 )
+_EXPLICIT_SIZE_RE = re.compile(
+    r"(?<![a-z0-9])([ae]?\d+(?:\.\d+)?[bm])(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_FLAVOR_TOKENS = frozenset({"instruct", "chat", "base"})
+_QUANT_TOKENS = frozenset({"fp8", "fp16", "bf16", "int4", "int8", "gguf"})
+_HEADLINE_SPLIT_RE = re.compile(r"\s*(?::|—|–|\s-\s)\s*")
 _RULES_LAUNCH_TITLE_RE = re.compile(
     r"^(?:introducing|announcing|welcome|meet|releasing)\b"
     r"|\b(?:open model|vision-language model|weights|benchmark|technical report|arxiv)\b",
@@ -152,6 +160,34 @@ def _story_sort_key(story: dict[str, Any]) -> tuple[float, int]:
     return (-float(story["rank_score"]), int(story["rank"]))
 
 
+def _extract_explicit_variants(text: str) -> tuple[set[str], set[str], set[str]]:
+    """Extract explicit parameter-size, checkpoint-flavor, and quant tokens."""
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    sizes = set(_EXPLICIT_SIZE_RE.findall(normalized))
+    words = set(re.findall(r"[a-z0-9]+", normalized))
+    flavors = words & _FLAVOR_TOKENS
+    quants = words & _QUANT_TOKENS
+    return sizes, flavors, quants
+
+
+def _variants_compatible(model_name: str, release_title: str) -> bool:
+    """Reject releases whose explicit size/flavor/quant variants conflict."""
+    ping_sizes, ping_flavors, ping_quants = _extract_explicit_variants(model_name)
+    headline_prefix = _HEADLINE_SPLIT_RE.split(
+        (release_title or "").strip(), maxsplit=1
+    )[0]
+    rel_sizes, rel_flavors, rel_quants = _extract_explicit_variants(headline_prefix)
+    if (
+        ping_sizes
+        and rel_sizes
+        and not (ping_sizes <= rel_sizes or rel_sizes <= ping_sizes)
+    ):
+        return False
+    if ping_flavors and rel_flavors and ping_flavors.isdisjoint(rel_flavors):
+        return False
+    return not (ping_quants and rel_quants and ping_quants.isdisjoint(rel_quants))
+
+
 def _match_pillar1_story(
     model_name: str,
     pillar1_stories: list[dict[str, Any]],
@@ -161,10 +197,17 @@ def _match_pillar1_story(
     candidates = _model_match_candidates(model_name)
     if not candidates:
         return None
+    compatible = [
+        story
+        for story in pillar1_stories
+        if _variants_compatible(model_name, story["title"])
+    ]
+    if not compatible:
+        return None
     for needle in candidates:
         matches = [
             story
-            for story in pillar1_stories
+            for story in compatible
             if _contains_contiguous_subsequence(
                 pillar1_tokens[story["canonical_url"]], needle
             )
@@ -283,23 +326,18 @@ def _format_published_date(published: str | None) -> str:
     return parsed.astimezone(dt.timezone.utc).strftime("%Y-%m-%d")
 
 
-def _format_reading_time(story: dict[str, Any]) -> str:
+def _format_reading_time(story: dict[str, Any]) -> str | None:
     read_minutes = story.get("read_minutes")
+    if read_minutes is None:
+        return None
     provenance = story.get("content_provenance") or "missing"
-    if read_minutes is not None:
-        label = (
-            "extracted body"
-            if provenance in {"article_body", "extracted_body"}
-            else "feed content"
-        )
-        return f"~{format_reading_time(read_minutes)} ({label})"
-    if provenance == "unavailable":
-        return "Read time unknown (article body unavailable)"
-    if provenance in {"rss_content", "atom_content", "partial_body"}:
-        return "Read time unknown (insufficient feed content)"
-    if provenance == "summary":
-        return "Read time unknown (summary only)"
-    return "Read time unknown (no article text)"
+    if provenance == "partial_body":
+        return f"~{read_minutes}+ min (partial body)"
+    if provenance in {"article_body", "extracted_body"}:
+        return f"~{format_reading_time(read_minutes)} (extracted body)"
+    if provenance in {"rss_content", "atom_content"}:
+        return f"~{format_reading_time(read_minutes)} (feed content)"
+    return f"~{format_reading_time(read_minutes)}"
 
 
 def _format_availability_link(update: dict[str, Any]) -> str:
@@ -311,7 +349,12 @@ def _format_availability_link(update: dict[str, Any]) -> str:
     return f"{link} ({markdown_escape(source)})"
 
 
-def _render_story_lines(index: int, story: dict[str, Any]) -> list[str]:
+def _render_story_lines(
+    index: int,
+    story: dict[str, Any],
+    *,
+    read_time_formatter: Callable[[dict[str, Any]], str | None] | None = None,
+) -> list[str]:
     indent = " " * (len(str(index)) + 2)
     title_link = markdown_link(story["title"], story["url"])
     title_line = f"{index}. **{title_link}**"
@@ -319,17 +362,30 @@ def _render_story_lines(index: int, story: dict[str, Any]) -> list[str]:
     if title_gloss:
         title_line += f" ({markdown_escape(title_gloss)})"
 
-    meta_line = (
-        f"{indent}{stars(story['stars'])} · {markdown_escape(story['source'])} · "
-        f"{_format_published_date(story.get('published'))} · "
-        f"{_format_reading_time(story)}"
+    meta_parts = [
+        stars(story["stars"]),
+        markdown_escape(story["source"]),
+        _format_published_date(story.get("published")),
+    ]
+    read_time = (
+        read_time_formatter(story)
+        if read_time_formatter is not None
+        else _format_reading_time(story)
     )
+    if read_time:
+        meta_parts.append(read_time)
+    meta_line = f"{indent}" + " · ".join(meta_parts)
 
     story_lines = [title_line, meta_line]
 
     clairic = story.get("clairic_detail")
     if isinstance(clairic, dict) and clairic.get("text"):
-        story_lines.append(f"{indent}{markdown_escape(clairic['text'])}")
+        attribution = (
+            "Source detail (Clairic, English rendering)"
+            if clairic.get("english_rendering")
+            else "Source detail (Clairic)"
+        )
+        story_lines.append(f"{indent}{attribution}: {markdown_escape(clairic['text'])}")
 
     alternates = story.get("alternate_coverage") or []
     if alternates:
@@ -351,7 +407,11 @@ def _render_story_lines(index: int, story: dict[str, Any]) -> list[str]:
     return story_lines
 
 
-def render_pillars_markdown(organized: dict[str, Any]) -> str:
+def render_pillars_markdown(
+    organized: dict[str, Any],
+    *,
+    read_time_formatter: Callable[[dict[str, Any]], str | None] | None = None,
+) -> str:
     """Render an ``organize_pillars`` result into pillar-structured Markdown."""
     lines: list[str] = []
     if organized.get("selection") == "rules-fallback":
@@ -373,6 +433,10 @@ def render_pillars_markdown(organized: dict[str, Any]) -> str:
     for pillar in non_empty:
         lines.extend([f"## {pillar['title']}", ""])
         for index, story in enumerate(pillar["stories"], start=1):
-            lines.extend(_render_story_lines(index, story))
+            lines.extend(
+                _render_story_lines(
+                    index, story, read_time_formatter=read_time_formatter
+                )
+            )
 
     return "\n".join(lines).rstrip("\n") + "\n"
