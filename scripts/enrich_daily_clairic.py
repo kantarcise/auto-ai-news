@@ -20,6 +20,8 @@ from scripts.preview_clairic import (
 )
 
 MAX_DAILY_REQUESTS = 15
+MAX_UNKNOWN_USAGE_ERRORS = 2
+UNKNOWN_USAGE_TOKEN_RESERVE = 4000
 MAX_CONTEXT_CHARS = 320
 CONTEXT_RADIUS_CHARS = 240
 MAX_QUOTE_WORDS = 25
@@ -226,6 +228,7 @@ def enrich(report, snapshot, selection, extract, *, translate, verify):
         "input_tokens": 0,
         "passes": 0,
         "stop": None,
+        "unknown_usage_errors": 0,
         "english_attempts": 0,
         "english_checks": 0,
         "english_rendered": 0,
@@ -243,9 +246,13 @@ def enrich(report, snapshot, selection, extract, *, translate, verify):
     lines = report.splitlines(keepends=True)
     insertions = []
     for rank, article in enumerate(selection["selected_articles"], 1):
+        effective_input_tokens = (
+            status["input_tokens"]
+            + status["unknown_usage_errors"] * UNKNOWN_USAGE_TOKEN_RESERVE
+        )
         if (
             status["attempts"] >= MAX_DAILY_REQUESTS
-            or status["input_tokens"] >= TOKEN_STOP
+            or effective_input_tokens >= TOKEN_STOP
         ):
             status["stop"] = "budget"
             break
@@ -267,8 +274,11 @@ def enrich(report, snapshot, selection, extract, *, translate, verify):
         try:
             usage, fields, warning = extract(state)
         except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException):
-            status["stop"] = "request_usage_unknown"
-            break
+            status["unknown_usage_errors"] += 1
+            if status["unknown_usage_errors"] >= MAX_UNKNOWN_USAGE_ERRORS:
+                status["stop"] = "request_usage_unknown"
+                break
+            continue
         status["input_tokens"] += usage["input_tokens"]
         status["passes"] += usage["passes"]
         detail = fields.get("detail")
