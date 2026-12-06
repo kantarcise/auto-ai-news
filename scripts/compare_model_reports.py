@@ -269,6 +269,10 @@ def alternate_coverage(items):
         {
             "representative_url": item.url,
             "urls": [member.url for member in item.related_coverage],
+            "members": [
+                {"source": member.source, "url": member.url}
+                for member in item.related_coverage
+            ],
         }
         for item in items
         if item.related_coverage
@@ -539,11 +543,16 @@ def compare(
         "captured_at": snapshot["captured_at"],
         "assessment_at": now.isoformat(),
         "baseline_selected": [report.evaluation_metadata(item) for item in baseline],
+        "baseline_selected_ids": [id_key(item) for item in baseline],
         "candidate_selected": [report.evaluation_metadata(item) for item in selected],
         "candidate_selected_ids": [id_key(item) for item in selected],
         "alternate_coverage": {
             "baseline": baseline_alternates,
             "candidate": alternate_coverage(selected),
+        },
+        "diagnostics": {
+            "baseline": source_diagnostics + baseline_diagnostics,
+            "candidate": source_diagnostics + candidate_diagnostics,
         },
         "differences": differences,
         "ordering": {"baseline": baseline_ordering, "candidate": candidate_ordering},

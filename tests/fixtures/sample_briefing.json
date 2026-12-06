@@ -1,0 +1,529 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-04T14:47:00+00:00",
+  "report_date": "2026-12-04",
+  "lookback_hours": 72,
+  "selection": "model-assisted",
+  "model": "@cf/cloudflare/clef",
+  "policy": "content-shadow-v1",
+  "stories": [
+    {
+      "id": 3946,
+      "rank": 1,
+      "title": "Beyond the semantic model: composable metrics for AI agents",
+      "url": "https://www.databricks.com/blog/beyond-semantic-model-composable-metrics-ai-agents",
+      "canonical_url": "https://www.databricks.com/blog/beyond-semantic-model-composable-metrics-ai-agents",
+      "source": "Databricks",
+      "publisher": "Databricks",
+      "category": "engineering",
+      "published": "2026-12-03T16:00:00+00:00",
+      "rank_score": 4.1,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1120,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "technical explanation"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 1986,
+      "rank": 2,
+      "title": "Introducing MedGemma 2: Our most capable open model for health AI developers",
+      "url": "https://research.google/blog/introducing-medgemma-2-our-most-capable-open-model-for-health-ai-developers/",
+      "canonical_url": "https://research.google/blog/introducing-medgemma-2-our-most-capable-open-model-for-health-ai-developers",
+      "source": "Google Research",
+      "publisher": "Google Research",
+      "category": "research",
+      "published": "2026-12-03T18:00:00+00:00",
+      "rank_score": 4.05,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1540,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "research or model release"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 2096,
+      "rank": 3,
+      "title": "Molmo 3: Bringing 3D understanding and grounding to an open vision-language model",
+      "url": "https://allenai.org/blog/molmo3",
+      "canonical_url": "https://allenai.org/blog/molmo3",
+      "source": "AI2",
+      "publisher": "AI2",
+      "category": "research",
+      "published": "2026-12-03T15:00:00+00:00",
+      "rank_score": 3.9,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1890,
+        "provenance": "article_body",
+        "completeness": "partial",
+        "truncated": true
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "research or model release"
+      },
+      "alternate_coverage": [
+        {
+          "source": "Hugging Face",
+          "url": "https://huggingface.co/blog/allenai/molmo3"
+        }
+      ],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 4044,
+      "rank": 4,
+      "title": "MiniMax M4: The Intelligence Frontier Under Compute Constraints",
+      "url": "https://www.minimax.io/blog/m4",
+      "canonical_url": "https://www.minimax.io/blog/m4",
+      "source": "MiniMax",
+      "publisher": "MiniMax",
+      "category": "frontier_lab",
+      "published": "2026-12-04T00:00:00+00:00",
+      "rank_score": 3.85,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 2150,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "research or model release"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": {
+        "text": "MiniMax M4 features 2.74T total parameters and 66B active parameters with a 1M context window.",
+        "english_rendering": true
+      },
+      "title_gloss": null
+    },
+    {
+      "id": 949,
+      "rank": 5,
+      "title": "Welcome Qwen 4: Cutting-edge intelligence on-device",
+      "url": "https://huggingface.co/blog/qwen4",
+      "canonical_url": "https://huggingface.co/blog/qwen4",
+      "source": "Hugging Face",
+      "publisher": "Hugging Face",
+      "category": "engineering",
+      "published": "2026-12-04T06:00:00+00:00",
+      "rank_score": 3.55,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1350,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "research or model release"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 3985,
+      "rank": 6,
+      "title": "Introducing FLUX 3.1 Image",
+      "url": "https://bfl.ai/blog/flux-3-1",
+      "canonical_url": "https://bfl.ai/blog/flux-3-1",
+      "source": "Black Forest Labs",
+      "publisher": "Black Forest Labs",
+      "category": "frontier_lab",
+      "published": "2026-12-03T00:00:00+00:00",
+      "rank_score": 3.4,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 48,
+        "provenance": "feed_summary",
+        "completeness": "partial",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "no",
+        "article_type": "research or model release"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 3755,
+      "rank": 7,
+      "title": "JuiceFS P2P 워밍업 - GPU 노드들이 캐시를 서로 나눠 채우게 하기",
+      "url": "https://d2.naver.com/helloworld/9583491",
+      "canonical_url": "https://d2.naver.com/helloworld/9583491",
+      "source": "NAVER D2",
+      "publisher": "NAVER D2",
+      "category": "engineering",
+      "published": "2026-12-04T02:00:00+00:00",
+      "rank_score": 3.3,
+      "stars": 4,
+      "word_count": 3375,
+      "read_minutes": 15,
+      "content_provenance": "atom_content",
+      "evidence_stats": {
+        "word_count": 1950,
+        "provenance": "atom_content",
+        "completeness": "unknown",
+        "truncated": true
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "technical explanation"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": {
+        "text": "P2P warming up with 10 nodes warming up a 100GiB dataset simultaneously made the warming up process 4.7 times faster and reduced object storage reads by 85% compared to each node downloading data individually.",
+        "english_rendering": true
+      },
+      "title_gloss": null
+    },
+    {
+      "id": 3655,
+      "rank": 8,
+      "title": "Combine Tile Code and SIMT Library Calls in One Kernel with NVIDIA CUDA Tile",
+      "url": "https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile/",
+      "canonical_url": "https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile",
+      "source": "NVIDIA Developer",
+      "publisher": "NVIDIA Developer",
+      "category": "engineering",
+      "published": "2026-12-03T17:00:00+00:00",
+      "rank_score": 3.15,
+      "stars": 4,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1410,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "technical explanation"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 3775,
+      "rank": 9,
+      "title": "실시간 대화부터 긴 녹음 처리까지 지원하는 Kanana-2-audio-encoder 개발기",
+      "url": "https://tech.kakao.com/posts/851",
+      "canonical_url": "https://tech.kakao.com/posts/851",
+      "source": "Kakao Tech",
+      "publisher": "Kakao Tech",
+      "category": "engineering",
+      "published": "2026-12-03T05:00:00+00:00",
+      "rank_score": 3.0,
+      "stars": 3,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 1680,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "technical explanation"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 2,
+      "rank": 10,
+      "title": "Does RLVR make Olmo a reward seeker? No",
+      "url": "https://www.lesswrong.com/posts/2pg5GLSY33DDjaRZT/does-rlvr-make-olmo-a-reward-seeker-no",
+      "canonical_url": "https://www.lesswrong.com/posts/2pg5GLSY33DDjaRZT/does-rlvr-make-olmo-a-reward-seeker-no",
+      "source": "LessWrong AI",
+      "publisher": "LessWrong AI",
+      "category": "commentary",
+      "published": "2026-12-04T08:00:00+00:00",
+      "rank_score": 2.8,
+      "stars": 3,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 2300,
+        "provenance": "article_body",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "yes",
+        "article_type": "opinion or discussion"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": {
+        "text": "Each copy was trained on approximately 8,800 documents, which corresponds to 19.8M tokens.",
+        "english_rendering": true
+      },
+      "title_gloss": null
+    },
+    {
+      "id": 5001,
+      "rank": 11,
+      "title": "How we measure alignment",
+      "url": "https://openai.com/index/how-we-measure-alignment",
+      "canonical_url": "https://openai.com/index/how-we-measure-alignment",
+      "source": "OpenAI",
+      "publisher": "OpenAI",
+      "category": "frontier_lab",
+      "published": "2026-12-03T19:00:00+00:00",
+      "rank_score": 2.4,
+      "stars": 3,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 0,
+        "provenance": "title_only",
+        "completeness": "partial",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "insufficient evidence",
+        "article_type": "opinion or discussion"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 5002,
+      "rank": 12,
+      "title": "Qwen4-35B-A3B now available on AI Gateway",
+      "url": "https://vercel.com/changelog/qwen4-35b-a3b-now-available-on-ai-gateway",
+      "canonical_url": "https://vercel.com/changelog/qwen4-35b-a3b-now-available-on-ai-gateway",
+      "source": "Vercel",
+      "publisher": "Vercel",
+      "category": "engineering",
+      "published": "2026-12-03T20:00:00+00:00",
+      "rank_score": 1.9,
+      "stars": 2,
+      "word_count": 320,
+      "read_minutes": 2,
+      "content_provenance": "atom_content",
+      "evidence_stats": {
+        "word_count": 320,
+        "provenance": "atom_content",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "no",
+        "article_type": "announcement or event"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 5003,
+      "rank": 13,
+      "title": "MiniMax M4 now available on AI Gateway",
+      "url": "https://vercel.com/changelog/minimax-m4-now-available-on-ai-gateway",
+      "canonical_url": "https://vercel.com/changelog/minimax-m4-now-available-on-ai-gateway",
+      "source": "Vercel",
+      "publisher": "Vercel",
+      "category": "engineering",
+      "published": "2026-12-03T20:10:00+00:00",
+      "rank_score": 1.85,
+      "stars": 2,
+      "word_count": 290,
+      "read_minutes": 2,
+      "content_provenance": "atom_content",
+      "evidence_stats": {
+        "word_count": 290,
+        "provenance": "atom_content",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "no",
+        "article_type": "announcement or event"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 5004,
+      "rank": 14,
+      "title": "MAI-Transcribe-2.5 now available on AI Gateway",
+      "url": "https://vercel.com/changelog/mai-transcribe-2-5-now-available-on-ai-gateway",
+      "canonical_url": "https://vercel.com/changelog/mai-transcribe-2-5-now-available-on-ai-gateway",
+      "source": "Vercel",
+      "publisher": "Vercel",
+      "category": "engineering",
+      "published": "2026-12-03T20:05:00+00:00",
+      "rank_score": 1.8,
+      "stars": 2,
+      "word_count": 280,
+      "read_minutes": 2,
+      "content_provenance": "atom_content",
+      "evidence_stats": {
+        "word_count": 280,
+        "provenance": "atom_content",
+        "completeness": "unknown",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "no",
+        "article_type": "announcement or event"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    },
+    {
+      "id": 5005,
+      "rank": 15,
+      "title": "Intuit and OpenAI build NightFalcon to secure complex workflows",
+      "url": "https://openai.com/business/customer-stories/intuit",
+      "canonical_url": "https://openai.com/business/customer-stories/intuit",
+      "source": "OpenAI",
+      "publisher": "OpenAI",
+      "category": "frontier_lab",
+      "published": "2026-12-03T14:00:00+00:00",
+      "rank_score": 1.6,
+      "stars": 2,
+      "word_count": 0,
+      "read_minutes": null,
+      "content_provenance": "unavailable",
+      "evidence_stats": {
+        "word_count": 0,
+        "provenance": "title_only",
+        "completeness": "partial",
+        "truncated": false
+      },
+      "answers": {
+        "ai_subject": "yes",
+        "engineering_detail": "no",
+        "article_type": "mainly promotion"
+      },
+      "alternate_coverage": [],
+      "clairic_detail": null,
+      "title_gloss": null
+    }
+  ],
+  "catch_up": [
+    {
+      "title": "Wellbeing and AI use: A study of 2,000 Claude users",
+      "url": "https://www.anthropic.com/research/wellbeing-ai-use",
+      "canonical_url": "https://www.anthropic.com/research/wellbeing-ai-use",
+      "source": "Anthropic Research",
+      "published": "2026-12-02T00:00:00+00:00",
+      "previous_report_date": "2026-12-03"
+    },
+    {
+      "title": "Accurate scientific data curation and citation verification with Google Antigravity",
+      "url": "https://deepmind.google/blog/scientific-data-curation-citation-verification-with-google-antigravity/",
+      "canonical_url": "https://deepmind.google/blog/scientific-data-curation-citation-verification-with-google-antigravity",
+      "source": "Google DeepMind",
+      "published": "2026-12-01T16:00:00+00:00",
+      "previous_report_date": "2026-12-02"
+    }
+  ],
+  "previous_report_dates": [
+    "2026-12-03",
+    "2026-12-02",
+    "2026-11-30",
+    "2026-11-29",
+    "2026-11-28"
+  ],
+  "legacy_release_count": 167,
+  "diagnostics": [
+    {
+      "source": "Substack Technology",
+      "message": "No stable public feed endpoint confirmed for the category page."
+    },
+    {
+      "source": "Bending Spoons",
+      "message": "Verified publication feed is stale: newest entry November 7, 2024. A current dated engineering/research source is needed."
+    }
+  ],
+  "receipt_urls": [
+    "https://allenai.org/blog/molmo3",
+    "https://bfl.ai/blog/flux-3-1",
+    "https://d2.naver.com/helloworld/9583491",
+    "https://developer.nvidia.com/blog/combine-tile-code-and-simt-library-calls-in-one-kernel-with-nvidia-cuda-tile",
+    "https://huggingface.co/blog/allenai/molmo3",
+    "https://huggingface.co/blog/qwen4",
+    "https://openai.com/business/customer-stories/intuit",
+    "https://openai.com/index/how-we-measure-alignment",
+    "https://research.google/blog/introducing-medgemma-2-our-most-capable-open-model-for-health-ai-developers",
+    "https://tech.kakao.com/posts/851",
+    "https://vercel.com/changelog/mai-transcribe-2-5-now-available-on-ai-gateway",
+    "https://vercel.com/changelog/minimax-m4-now-available-on-ai-gateway",
+    "https://vercel.com/changelog/qwen4-35b-a3b-now-available-on-ai-gateway",
+    "https://www.databricks.com/blog/beyond-semantic-model-composable-metrics-ai-agents",
+    "https://www.lesswrong.com/posts/2pg5GLSY33DDjaRZT/does-rlvr-make-olmo-a-reward-seeker-no",
+    "https://www.minimax.io/blog/m4"
+  ]
+}
