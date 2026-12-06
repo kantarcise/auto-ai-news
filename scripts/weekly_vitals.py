@@ -71,7 +71,11 @@ def _default_disabled_sources() -> frozenset[str]:
 def history_records_from_publication_history(
     history: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    """Convert a scripts/publication_history.py payload into normalized history records."""
+    """Convert a scripts/publication_history.py payload into normalized history records.
+
+    Publication receipts record canonical URLs (including alternate coverage), not
+    story counts, so receipt-only records leave ``story_count`` as ``None`` (unknown).
+    """
     published = history.get("published")
     if not isinstance(published, Mapping):
         raise TypeError("publication_history.published must be a mapping")
@@ -83,7 +87,7 @@ def history_records_from_publication_history(
             {
                 "report_date": date_str,
                 "urls": url_list,
-                "story_count": len(set(url_list)),
+                "story_count": None,
             }
         )
     return records
@@ -176,23 +180,18 @@ def _extract_skipped_diagnostics(
     return has_diag_info, skipped
 
 
-def _extract_story_count(record: Mapping[str, Any]) -> int:
-    """Extract story count from a daily briefing, summary, or receipt record."""
-    if "story_count" in record and record["story_count"] is not None:
-        count = record["story_count"]
-        if type(count) is not int or count < 0:
-            raise ValueError(
-                "history record story_count must be a non-negative integer"
-            )
-        return count
+def _extract_story_count(record: Mapping[str, Any]) -> int | None:
+    """Extract a recorded story count, or None when only receipt URLs are available."""
+    for key in ("story_count", "new_stories"):
+        if key in record and record[key] is not None:
+            count = record[key]
+            if type(count) is not int or count < 0:
+                raise ValueError(f"history record {key} must be a non-negative integer")
+            return count
     stories = record.get("stories")
     if isinstance(stories, list):
         return len(stories)
-    for key in ("urls", "receipt_urls"):
-        urls = record.get(key)
-        if isinstance(urls, list):
-            return len({u for u in urls if isinstance(u, str) and u.strip()})
-    return 0
+    return None
 
 
 def _normalize_history_records(
@@ -240,7 +239,11 @@ def _normalize_history_records(
                 "skipped_sources": dict(skipped),
             }
         else:
-            existing["story_count"] = max(existing["story_count"], story_count)
+            if story_count is not None:
+                if existing["story_count"] is None:
+                    existing["story_count"] = story_count
+                else:
+                    existing["story_count"] = max(existing["story_count"], story_count)
             if labs:
                 existing["labs"].extend(labs)
             if has_diag:
@@ -368,8 +371,17 @@ def compute_vitals(
         if prior_start <= day <= prior_end
     ]
 
-    current_days = len(current_window_records)
-    prior_days = len(prior_window_records)
+    current_volume_records = [
+        rec for rec in current_window_records if rec["story_count"] is not None
+    ]
+    prior_volume_records = [
+        rec for rec in prior_window_records if rec["story_count"] is not None
+    ]
+
+    current_days = len(current_volume_records)
+    prior_days = len(prior_volume_records)
+    current_unknown_days = len(current_window_records) - current_days
+    prior_unknown_days = len(prior_window_records) - prior_days
     has_any_history = bool(history_by_date)
 
     if not has_any_history:
@@ -381,12 +393,12 @@ def compute_vitals(
     else:
         history_status = "sparse"
 
-    current_total = sum(rec["story_count"] for rec in current_window_records)
+    current_total = sum(rec["story_count"] for rec in current_volume_records)
     current_avg = round(current_total / current_days, 2)
 
     if prior_days > 0:
         prior_total: int | None = sum(
-            rec["story_count"] for rec in prior_window_records
+            rec["story_count"] for rec in prior_volume_records
         )
         prior_avg: float | None = round(prior_total / prior_days, 2)
         delta_per_day: float | None = round(current_avg - prior_avg, 2)
@@ -549,6 +561,8 @@ def compute_vitals(
             "prior_end": prior_end.isoformat(),
             "current_days_with_data": current_days,
             "prior_days_with_data": prior_days,
+            "current_unknown_story_count_days": current_unknown_days,
+            "prior_unknown_story_count_days": prior_unknown_days,
             "history_status": history_status,
         },
         "volume": {
@@ -560,6 +574,7 @@ def compute_vitals(
             "delta_per_day": delta_per_day,
             "delta_pct": delta_pct,
             "direction": direction,
+            "unknown_story_count_days": current_unknown_days + prior_unknown_days,
         },
         "active_frontier_labs": active_frontier_labs,
         "recurring_momentum": {
@@ -619,6 +634,12 @@ def render_vitals_markdown(
     lines.extend(["<details>", f"<summary>{summary}</summary>", ""])
 
     # 1. Volume vs. baseline
+    unknown_days = volume.get("unknown_story_count_days", 0)
+    unknown_note = (
+        f"; {_plural(unknown_days, 'day')} with unknown story count excluded"
+        if unknown_days > 0
+        else ""
+    )
     if history_status == "empty":
         lines.append(
             f"- **Volume**: {_plural(volume['today_stories'], 'new story', 'new stories')} today "
@@ -634,14 +655,14 @@ def render_vitals_markdown(
             f"across {_plural(window['current_days_with_data'], 'day')} "
             f"(vs. {volume['prior_7d_avg']:.1f}/day across "
             f"{_plural(window['prior_days_with_data'], 'prior day')}; "
-            f"{delta_summary}; today: {volume['today_stories']})."
+            f"{delta_summary}; today: {volume['today_stories']}{unknown_note})."
         )
     else:
         lines.append(
             f"- **Volume**: {volume['current_7d_avg']:.1f} new stories/day "
             f"across {_plural(window['current_days_with_data'], 'recorded day')} "
             f"in the last 7 days (today: {volume['today_stories']}; "
-            "prior 7-day baseline unavailable)."
+            f"prior 7-day baseline unavailable{unknown_note})."
         )
 
     # 2. Active frontier labs & research publishers

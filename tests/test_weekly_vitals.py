@@ -356,7 +356,7 @@ class WeeklyVitalsTests(unittest.TestCase):
         self.assertEqual([item["source"] for item in flagged], ["Allowlisted Feed"])
         self.assertEqual(flagged[0]["skipped_days"], 3)
 
-    def test_publication_history_dict_input(self) -> None:
+    def test_publication_history_dict_input_marks_receipt_only_unknown(self) -> None:
         briefing = _make_briefing(
             report_date="2026-12-04",
             stories=[_make_story(1), _make_story(2), _make_story(3)],
@@ -375,12 +375,75 @@ class WeeklyVitalsTests(unittest.TestCase):
 
         converted = history_records_from_publication_history(pub_history)
         self.assertEqual(len(converted), 3)
+        self.assertTrue(all(rec["story_count"] is None for rec in converted))
 
         vitals = compute_vitals(briefing, history_records=pub_history)
-        self.assertEqual(vitals["window"]["current_days_with_data"], 3)
-        self.assertEqual(vitals["volume"]["current_7d_total"], 6)
-        self.assertEqual(vitals["volume"]["prior_7d_total"], 2)
-        self.assertEqual(vitals["volume"]["prior_7d_avg"], 2.0)
+        # Only today has a recorded story count; the 3 receipt-only days are excluded.
+        self.assertEqual(vitals["window"]["current_days_with_data"], 1)
+        self.assertEqual(vitals["window"]["prior_days_with_data"], 0)
+        self.assertEqual(vitals["window"]["current_unknown_story_count_days"], 2)
+        self.assertEqual(vitals["window"]["prior_unknown_story_count_days"], 1)
+        self.assertEqual(vitals["volume"]["current_7d_total"], 3)
+        self.assertEqual(vitals["volume"]["current_7d_avg"], 3.0)
+        self.assertIsNone(vitals["volume"]["prior_7d_total"])
+        self.assertIsNone(vitals["volume"]["prior_7d_avg"])
+        self.assertEqual(vitals["volume"]["direction"], "insufficient_history")
+        self.assertEqual(vitals["volume"]["unknown_story_count_days"], 3)
+
+        md = render_vitals_markdown(vitals)
+        self.assertIn("3 days with unknown story count excluded", md)
+
+    def test_receipt_only_alternate_coverage_does_not_skew_story_count(self) -> None:
+        # sample_briefing.json has 15 stories and 16 receipt_urls (Molmo has 1 alternate URL).
+        briefing = load_briefing(SAMPLE_BRIEFING_PATH)
+        self.assertEqual(len(briefing["stories"]), 15)
+        self.assertEqual(len(briefing["receipt_urls"]), 16)
+
+        # Scenario 1: Same report enters receipt-only publication history on a prior day.
+        # Receipt-only days must be treated as unknown (None), never counted as 16 vs 15.
+        receipt_only_history = {
+            "schema_version": 1,
+            "report_date": "2026-12-04",
+            "published": {
+                "2026-12-03": list(briefing["receipt_urls"]),
+                "2026-11-26": list(briefing["receipt_urls"]),
+            },
+            "legacy_release_count": 0,
+            "report_dates": ["2026-12-03", "2026-11-26"],
+        }
+        vitals_receipt_only = compute_vitals(
+            briefing, history_records=receipt_only_history
+        )
+        self.assertEqual(vitals_receipt_only["volume"]["today_stories"], 15)
+        self.assertEqual(vitals_receipt_only["volume"]["current_7d_avg"], 15.0)
+        self.assertIsNone(vitals_receipt_only["volume"]["prior_7d_avg"])
+        self.assertEqual(
+            vitals_receipt_only["volume"]["direction"], "insufficient_history"
+        )
+        self.assertEqual(vitals_receipt_only["volume"]["unknown_story_count_days"], 2)
+
+        # Scenario 2: Recorded story counts (via stories / story_count / new_stories)
+        # are preferred over receipt URL counts, even when receipt URLs are also present
+        # or merged with a receipt-only record for the same day.
+        prior_briefing = copy.deepcopy(briefing)
+        prior_briefing["report_date"] = "2026-11-26"
+        mixed_records = [
+            *history_records_from_publication_history(receipt_only_history),
+            {
+                "report_date": "2026-12-03",
+                "new_stories": 15,
+                "receipt_urls": list(briefing["receipt_urls"]),
+            },
+            prior_briefing,
+        ]
+        vitals_recorded = compute_vitals(briefing, history_records=mixed_records)
+        self.assertEqual(vitals_recorded["window"]["current_days_with_data"], 2)
+        self.assertEqual(vitals_recorded["window"]["prior_days_with_data"], 1)
+        self.assertEqual(vitals_recorded["volume"]["unknown_story_count_days"], 0)
+        self.assertEqual(vitals_recorded["volume"]["current_7d_avg"], 15.0)
+        self.assertEqual(vitals_recorded["volume"]["prior_7d_avg"], 15.0)
+        self.assertEqual(vitals_recorded["volume"]["delta_per_day"], 0.0)
+        self.assertEqual(vitals_recorded["volume"]["direction"], "steady")
 
     def test_markdown_escaping_of_external_strings(self) -> None:
         briefing = _make_briefing(
