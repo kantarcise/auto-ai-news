@@ -31,6 +31,9 @@ def _make_story(
     publisher: str | None = None,
     category: str = "commentary",
     read_minutes: int | None = None,
+    content_provenance: str | None = None,
+    evidence_completeness: str = "unknown",
+    evidence_truncated: bool = False,
     article_type: str = "opinion or discussion",
     engineering_detail: str = "no",
     include_answers: bool = True,
@@ -38,6 +41,11 @@ def _make_story(
     url = f"https://example.com/story-{rank}"
     story_title = title or f"AI industry commentary piece {rank}"
     pub = publisher or f"Publisher {rank}"
+    provenance = (
+        content_provenance
+        if content_provenance is not None
+        else ("atom_content" if read_minutes is not None else "summary")
+    )
     return {
         "id": 1000 + rank,
         "rank": rank,
@@ -52,12 +60,12 @@ def _make_story(
         "stars": 3,
         "word_count": (read_minutes * 225) if read_minutes is not None else 0,
         "read_minutes": read_minutes,
-        "content_provenance": "atom_content" if read_minutes is not None else "summary",
+        "content_provenance": provenance,
         "evidence_stats": {
             "word_count": 500,
             "provenance": "article_body",
-            "completeness": "unknown",
-            "truncated": False,
+            "completeness": evidence_completeness,
+            "truncated": evidence_truncated,
         },
         "answers": (
             {
@@ -129,6 +137,8 @@ class DailyPulseTest(unittest.TestCase):
                 "considered_stories": 5,
                 "known_count": 0,
                 "unknown_count": 5,
+                "partial_body_count": 0,
+                "is_lower_bound": False,
                 "total_minutes": None,
                 "status": "unknown",
             },
@@ -289,6 +299,8 @@ class DailyPulseTest(unittest.TestCase):
                 "considered_stories": 5,
                 "known_count": 2,
                 "unknown_count": 3,
+                "partial_body_count": 0,
+                "is_lower_bound": True,
                 "total_minutes": 12,
                 "status": "partial",
             },
@@ -297,6 +309,93 @@ class DailyPulseTest(unittest.TestCase):
         self.assertIn("## Daily AI Pulse — Steady Briefing", md)
         self.assertIn(
             "~12+ min (partial: 2 of top 5 with feed reading time; 3 unknown)", md
+        )
+
+    def test_top_reading_time_all_five_present_with_one_partial_body(self) -> None:
+        # Regression: all 5 estimates exist (5+7+9+10+6 = 37 min), with rank 3
+        # derived from a partial body -> total must preserve the lower-bound '+'.
+        stories = [
+            _make_story(1, read_minutes=5, content_provenance="extracted_body"),
+            _make_story(2, read_minutes=7, content_provenance="extracted_body"),
+            _make_story(
+                3,
+                read_minutes=9,
+                content_provenance="partial_body",
+                evidence_completeness="partial",
+                evidence_truncated=True,
+            ),
+            _make_story(4, read_minutes=10, content_provenance="extracted_body"),
+            _make_story(5, read_minutes=6, content_provenance="extracted_body"),
+        ]
+        pulse = compute_pulse(_make_briefing(stories))
+        self.assertEqual(
+            pulse["top_reading_time"],
+            {
+                "considered_stories": 5,
+                "known_count": 5,
+                "unknown_count": 0,
+                "partial_body_count": 1,
+                "is_lower_bound": True,
+                "total_minutes": 37,
+                "status": "lower_bound",
+            },
+        )
+        md = render_pulse_markdown(pulse)
+        self.assertIn("~37+ min (top 5 stories; 1 partial body)", md)
+
+    def test_top_reading_time_partial_evidence_on_body_vs_atom_feed(self) -> None:
+        # Body-derived reading time with truncated evidence_stats marks lower bound.
+        body_stories = [
+            _make_story(1, read_minutes=5, content_provenance="article_body"),
+            _make_story(
+                2,
+                read_minutes=8,
+                content_provenance="article_body",
+                evidence_truncated=True,
+            ),
+            _make_story(3, read_minutes=4, content_provenance="article_body"),
+        ]
+        body_pulse = compute_pulse(_make_briefing(body_stories))
+        self.assertEqual(body_pulse["top_reading_time"]["status"], "lower_bound")
+        self.assertEqual(body_pulse["top_reading_time"]["partial_body_count"], 1)
+        self.assertTrue(body_pulse["top_reading_time"]["is_lower_bound"])
+        self.assertIn(
+            "~17+ min (top 3 stories; 1 partial body)",
+            render_pulse_markdown(body_pulse),
+        )
+
+        # Full atom_content feed reading time is not treated as partial even if
+        # model-assessment evidence_stats was truncated.
+        feed_stories = [
+            _make_story(
+                1,
+                read_minutes=15,
+                content_provenance="atom_content",
+                evidence_truncated=True,
+            ),
+            _make_story(2, read_minutes=5, content_provenance="rss_content"),
+        ]
+        feed_pulse = compute_pulse(_make_briefing(feed_stories))
+        self.assertEqual(feed_pulse["top_reading_time"]["status"], "complete")
+        self.assertEqual(feed_pulse["top_reading_time"]["partial_body_count"], 0)
+        self.assertFalse(feed_pulse["top_reading_time"]["is_lower_bound"])
+        self.assertIn("~20 min (top 2 stories)", render_pulse_markdown(feed_pulse))
+
+    def test_top_reading_time_incomplete_with_partial_body(self) -> None:
+        stories = [
+            _make_story(1, read_minutes=5, content_provenance="extracted_body"),
+            _make_story(2, read_minutes=9, content_provenance="partial_body"),
+            _make_story(3, read_minutes=None),
+            _make_story(4, read_minutes=None),
+            _make_story(5, read_minutes=None),
+        ]
+        pulse = compute_pulse(_make_briefing(stories))
+        self.assertEqual(pulse["top_reading_time"]["status"], "partial")
+        self.assertEqual(pulse["top_reading_time"]["partial_body_count"], 1)
+        self.assertTrue(pulse["top_reading_time"]["is_lower_bound"])
+        self.assertIn(
+            "~14+ min (partial: 2 of top 5 with feed reading time; 3 unknown; 1 partial body)",
+            render_pulse_markdown(pulse),
         )
 
     def test_top_reading_time_ignores_ranks_after_five(self) -> None:

@@ -151,6 +151,24 @@ def _classify_story_signals(
     return is_release, is_frontier_lab_release, is_engineering
 
 
+_BODY_PROVENANCES = frozenset({"article_body", "extracted_body", "partial_body"})
+
+
+def _is_partial_body_reading_time(story: dict[str, Any]) -> bool:
+    """Return True when a story's numeric reading time is a partial-body lower bound."""
+    provenance = story.get("content_provenance")
+    if provenance == "partial_body":
+        return True
+    if provenance in _BODY_PROVENANCES:
+        evidence = story.get("evidence_stats")
+        if isinstance(evidence, dict) and (
+            evidence.get("completeness") == "partial"
+            or evidence.get("truncated") is True
+        ):
+            return True
+    return False
+
+
 def _compute_top_reading_time(
     stories: list[dict[str, Any]], limit: int = TOP_READING_LIMIT
 ) -> dict[str, Any]:
@@ -162,31 +180,42 @@ def _compute_top_reading_time(
             "considered_stories": 0,
             "known_count": 0,
             "unknown_count": 0,
+            "partial_body_count": 0,
+            "is_lower_bound": False,
             "total_minutes": None,
             "status": "empty",
         }
 
-    known_minutes = [
-        story["read_minutes"]
+    known_stories = [
+        story
         for story in top_stories
         if type(story.get("read_minutes")) is int and story["read_minutes"] >= 1
     ]
-    known_count = len(known_minutes)
+    known_count = len(known_stories)
     unknown_count = considered - known_count
+    partial_body_count = sum(
+        1 for story in known_stories if _is_partial_body_reading_time(story)
+    )
+
     if known_count == 0:
         status = "unknown"
         total_minutes: int | None = None
+        is_lower_bound = False
     elif known_count == considered:
-        status = "complete"
-        total_minutes = sum(known_minutes)
+        total_minutes = sum(story["read_minutes"] for story in known_stories)
+        is_lower_bound = partial_body_count > 0
+        status = "lower_bound" if is_lower_bound else "complete"
     else:
         status = "partial"
-        total_minutes = sum(known_minutes)
+        total_minutes = sum(story["read_minutes"] for story in known_stories)
+        is_lower_bound = True
 
     return {
         "considered_stories": considered,
         "known_count": known_count,
         "unknown_count": unknown_count,
+        "partial_body_count": partial_body_count,
+        "is_lower_bound": is_lower_bound,
         "total_minutes": total_minutes,
         "status": status,
     }
@@ -329,16 +358,25 @@ def _format_top_reading_time(top_reading_time: dict[str, Any]) -> str:
     considered = int(top_reading_time.get("considered_stories", 0))
     known = int(top_reading_time.get("known_count", 0))
     unknown = int(top_reading_time.get("unknown_count", max(considered - known, 0)))
+    partial_body = int(top_reading_time.get("partial_body_count", 0))
+    is_lower_bound = bool(
+        top_reading_time.get("is_lower_bound", partial_body > 0 or status == "partial")
+    )
     total_minutes = top_reading_time.get("total_minutes")
 
     if status == "empty" or considered == 0:
         return "0 min (no new stories)"
-    if status == "complete" and total_minutes is not None:
-        return f"~{int(total_minutes)} min (top {_pluralize(considered, 'story', 'stories')})"
+    if status in {"complete", "lower_bound"} and total_minutes is not None:
+        plus = "+" if is_lower_bound else ""
+        detail = f"top {_pluralize(considered, 'story', 'stories')}"
+        if partial_body > 0:
+            detail = f"{detail}; {partial_body} partial body"
+        return f"~{int(total_minutes)}{plus} min ({detail})"
     if status == "partial" and total_minutes is not None:
+        partial_note = f"; {partial_body} partial body" if partial_body > 0 else ""
         return (
             f"~{int(total_minutes)}+ min (partial: {known} of top {considered} "
-            f"with feed reading time; {unknown} unknown)"
+            f"with feed reading time; {unknown} unknown{partial_note})"
         )
     return f"Unknown (0 of top {considered} have feed reading time)"
 
