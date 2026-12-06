@@ -269,6 +269,10 @@ def alternate_coverage(items):
         {
             "representative_url": item.url,
             "urls": [member.url for member in item.related_coverage],
+            "members": [
+                {"source": member.source, "url": member.url}
+                for member in item.related_coverage
+            ],
         }
         for item in items
         if item.related_coverage
@@ -393,8 +397,17 @@ def compare(
         raise ValueError("Rules selection differs from captured baseline")
     captured_alternates = snapshot["policies"]["frontier"].get("alternate_coverage")
     baseline_alternates = alternate_coverage(baseline)
-    if captured_alternates is not None and baseline_alternates != captured_alternates:
-        raise ValueError("Rules alternate coverage differs from capture")
+    if captured_alternates is not None:
+        normalized_baseline = [
+            {"representative_url": entry["representative_url"], "urls": entry["urls"]}
+            for entry in baseline_alternates
+        ]
+        normalized_captured = [
+            {"representative_url": entry["representative_url"], "urls": entry["urls"]}
+            for entry in captured_alternates
+        ]
+        if normalized_baseline != normalized_captured:
+            raise ValueError("Rules alternate coverage differs from capture")
     source_diagnostics = [
         tuple(row) for row in snapshot["model_comparison"]["collection_diagnostics"]
     ]
@@ -539,11 +552,16 @@ def compare(
         "captured_at": snapshot["captured_at"],
         "assessment_at": now.isoformat(),
         "baseline_selected": [report.evaluation_metadata(item) for item in baseline],
+        "baseline_selected_ids": [id_key(item) for item in baseline],
         "candidate_selected": [report.evaluation_metadata(item) for item in selected],
         "candidate_selected_ids": [id_key(item) for item in selected],
         "alternate_coverage": {
             "baseline": baseline_alternates,
             "candidate": alternate_coverage(selected),
+        },
+        "diagnostics": {
+            "baseline": source_diagnostics + baseline_diagnostics,
+            "candidate": source_diagnostics + candidate_diagnostics,
         },
         "differences": differences,
         "ordering": {"baseline": baseline_ordering, "candidate": candidate_ordering},

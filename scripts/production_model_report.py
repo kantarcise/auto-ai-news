@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+from scripts import briefing_schema
 from scripts import compare_model_reports as comparison
 from scripts.cloudflare_assessment import MODEL, MODELS
 from scripts.generate_report import canonicalize_url
@@ -23,13 +24,17 @@ def rules_fallback(text):
     )
 
 
-def select_report(
+def select_report_with_briefing(
     baseline, snapshot=None, *, mode="model-assisted", provider=None, model=MODEL
 ):
     if mode not in {"rules", "model-assisted"}:
         raise ValueError("Unknown selection mode")
     if mode == "rules":
-        return baseline, {"selection": "rules", "failure": None}
+        return (
+            baseline,
+            {"selection": "rules", "failure": None},
+            briefing_schema.build_minimal_briefing(baseline, selection="rules"),
+        )
     try:
         result = comparison.compare(
             snapshot,
@@ -85,11 +90,37 @@ def select_report(
                 for decision in result["decisions"]
             ],
         }
+        history = snapshot.get("publication_history")
         if result["status"] != "complete":
             status["selection"] = "rules-fallback"
-            return rules_fallback(baseline), status
+            fallback_receipt_urls = None
+            if history is not None:
+                day = comparison.aware_date(snapshot["captured_at"]).date().isoformat()
+                if history.get("report_date") == day:
+                    urls = list(history.get("published", {}).get(day, []))
+                    urls.extend(row["url"] for row in result["baseline_selected"])
+                    urls.extend(
+                        url
+                        for row in result["alternate_coverage"]["baseline"]
+                        for url in row["urls"]
+                    )
+                    fallback_receipt_urls = [canonicalize_url(url) for url in urls]
+            try:
+                briefing = briefing_schema.build_briefing_from_comparison(
+                    snapshot,
+                    result,
+                    selection="rules-fallback",
+                    model=None,
+                    policy=None,
+                    receipt_urls=fallback_receipt_urls,
+                )
+            except (ValueError, TypeError, KeyError):
+                briefing = briefing_schema.build_minimal_briefing(
+                    baseline, selection="rules-fallback"
+                )
+            return rules_fallback(baseline), status, briefing
         text = result["candidate_report"]
-        history = snapshot.get("publication_history")
+        receipt_urls = None
         if history is not None:
             day = comparison.aware_date(snapshot["captured_at"]).date().isoformat()
             if history["report_date"] != day:
@@ -101,15 +132,47 @@ def select_report(
                 for row in result["alternate_coverage"]["candidate"]
                 for url in row["urls"]
             )
-            text += "\n" + receipt_comment(day, [canonicalize_url(url) for url in urls])
-        return text, status
+            receipt_urls = [canonicalize_url(url) for url in urls]
+            text += "\n" + receipt_comment(day, receipt_urls)
+        try:
+            briefing = briefing_schema.build_briefing_from_comparison(
+                snapshot,
+                result,
+                selection="model-assisted",
+                model=model,
+                policy=comparison.POLICY_VERSION,
+                receipt_urls=receipt_urls,
+            )
+        except (ValueError, TypeError, KeyError):
+            briefing = briefing_schema.build_minimal_briefing(
+                text,
+                selection="model-assisted",
+                model=model,
+                policy=comparison.POLICY_VERSION,
+            )
+        return text, status, briefing
     except (AssessmentError, ValueError, TypeError, KeyError, OSError, RuntimeError):
         # A failed comparison must not prevent publishing the already generated
         # rules report. Never log exception text: it may contain external input.
-        return rules_fallback(baseline), {
-            "selection": "rules-fallback",
-            "failure": {"code": "comparison_failed"},
-        }
+        return (
+            rules_fallback(baseline),
+            {
+                "selection": "rules-fallback",
+                "failure": {"code": "comparison_failed"},
+            },
+            briefing_schema.build_minimal_briefing(
+                baseline, selection="rules-fallback"
+            ),
+        )
+
+
+def select_report(
+    baseline, snapshot=None, *, mode="model-assisted", provider=None, model=MODEL
+):
+    text, status, _ = select_report_with_briefing(
+        baseline, snapshot, mode=mode, provider=provider, model=model
+    )
+    return text, status
 
 
 def main(argv=None):
@@ -118,6 +181,7 @@ def main(argv=None):
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--status-output", required=True, type=Path)
+    parser.add_argument("--briefing-output", type=Path)
     parser.add_argument(
         "--mode", choices=("rules", "model-assisted"), default="model-assisted"
     )
@@ -127,11 +191,10 @@ def main(argv=None):
     inputs = {args.baseline_report.resolve()}
     if args.snapshot:
         inputs.add(args.snapshot.resolve())
-    if (
-        args.output.resolve() in inputs
-        or args.status_output.resolve() in inputs
-        or args.output.resolve() == args.status_output.resolve()
-    ):
+    outputs = [args.output.resolve(), args.status_output.resolve()]
+    if args.briefing_output:
+        outputs.append(args.briefing_output.resolve())
+    if any(out in inputs for out in outputs) or len(set(outputs)) != len(outputs):
         parser.error("Outputs must differ from inputs and each other")
     baseline = args.baseline_report.read_text(encoding="utf-8")
     if args.force_fallback:
@@ -140,6 +203,9 @@ def main(argv=None):
             "selection": "rules-fallback",
             "failure": {"code": "model_step_failed"},
         }
+        briefing = briefing_schema.build_minimal_briefing(
+            baseline, selection="rules-fallback"
+        )
     else:
         snapshot = None
         if args.mode == "model-assisted":
@@ -147,7 +213,7 @@ def main(argv=None):
                 snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
             except (OSError, ValueError, AttributeError):
                 pass
-        text, status = select_report(
+        text, status, briefing = select_report_with_briefing(
             baseline,
             snapshot,
             mode=args.mode,
@@ -159,8 +225,12 @@ def main(argv=None):
             ),
         )
     status["recorded_at"] = datetime.now(UTC).isoformat()
+    if args.briefing_output:
+        briefing = briefing_schema.validate_briefing(briefing)
     args.output.write_text(text, encoding="utf-8")
     args.status_output.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
+    if args.briefing_output:
+        briefing_schema.write_briefing(args.briefing_output, briefing)
     print(json.dumps(status))
     if status["selection"] == "rules-fallback":
         print(
