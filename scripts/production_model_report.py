@@ -186,7 +186,7 @@ def main(argv=None):
         "--mode", choices=("rules", "model-assisted"), default="model-assisted"
     )
     parser.add_argument("--force-fallback", action="store_true")
-    parser.add_argument("--model", choices=tuple(MODELS), default="clef")
+    parser.add_argument("--model", choices=tuple(MODELS), default="clef-2")
     args = parser.parse_args(argv)
     inputs = {args.baseline_report.resolve()}
     if args.snapshot:

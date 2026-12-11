@@ -22,8 +22,12 @@ from scripts.model_assessment import (
     question_schema,
 )
 
-MODEL = "@cf/cloudflare/clef"
-MODELS = {"clef": MODEL, "clef-flash": "@cf/cloudflare/clef-flash"}
+MODEL = "@cf/cloudflare/clef-2"
+MODELS = {
+    "clef-2": MODEL,
+    "clef": "@cf/cloudflare/clef",
+    "clef-flash": "@cf/cloudflare/clef-flash",
+}
 MAX_RESPONSE_BYTES = 64_000
 # AssessmentInput permits 1,000 title and 12,000 evidence characters. A
 # character can require four UTF-8 bytes or six JSON-escaped bytes. Allow

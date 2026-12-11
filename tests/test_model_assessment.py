@@ -36,7 +36,7 @@ ARTICLE = AssessmentInput(
 )
 
 
-def response_body(model="clef"):
+def response_body(model="clef-2"):
     return {
         "success": True,
         "result": {
@@ -155,7 +155,7 @@ class ResponseTests(unittest.TestCase):
             {},
             {"success": False},
             {"success": True, "result": None},
-            {"success": True, "result": {"model": "clef"}},
+            {"success": True, "result": {"model": "clef-2"}},
         ):
             with self.subTest(body=body), self.assertRaises(AssessmentError):
                 normalize_response(body)
@@ -238,7 +238,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(request.get_method(), "POST")
         self.assertEqual(request.get_header("Authorization"), f"Bearer {TOKEN}")
         payload = json.loads(request.data)
-        self.assertEqual(payload["model"], "clef")
+        self.assertEqual(payload["model"], "clef-2")
         self.assertEqual(payload["state"]["text"], ARTICLE.text)
         self.assertEqual(payload["questions"], question_schema())
         self.assertLessEqual(len(request.data), MAX_REQUEST_BYTES)
@@ -291,6 +291,21 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data)["model"], "clef-flash")
         self.assertEqual(result.model, "@cf/cloudflare/clef-flash")
         self.response.read.return_value = json.dumps(response_body("clef")).encode()
+        with self.assertRaisesRegex(AssessmentError, "invalid_response"):
+            provider.assess(ARTICLE)
+
+    def test_clef_v1_rollback_endpoint_payload_and_model_validation(self):
+        provider = CloudflareAssessmentProvider(
+            ACCOUNT, TOKEN, model="@cf/cloudflare/clef"
+        )
+        provider._opener = self.opener
+        self.response.read.return_value = json.dumps(response_body("clef")).encode()
+        result = provider.assess(ARTICLE)
+        request = self.opener.open.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/@cf/cloudflare/clef"))
+        self.assertEqual(json.loads(request.data)["model"], "clef")
+        self.assertEqual(result.model, "@cf/cloudflare/clef")
+        self.response.read.return_value = json.dumps(response_body("clef-2")).encode()
         with self.assertRaisesRegex(AssessmentError, "invalid_response"):
             provider.assess(ARTICLE)
 
