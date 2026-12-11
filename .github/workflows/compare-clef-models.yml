@@ -1,0 +1,87 @@
+name: Compare Clef Models (Dry Run)
+
+on:
+  workflow_dispatch:
+    inputs:
+      model_a:
+        description: Baseline Clef model selector
+        required: true
+        default: clef
+        type: choice
+        options:
+          - clef
+          - clef-2
+          - clef-flash
+      model_b:
+        description: Candidate Clef model selector
+        required: true
+        default: clef-2
+        type: choice
+        options:
+          - clef-2
+          - clef
+          - clef-flash
+
+concurrency:
+  group: compare-clef-models
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    # Never expose the inference secret to a PR or a manual run from another ref.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Run offline tests
+        run: python -m unittest discover -s tests
+
+      - name: Read publication history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.publication_history --output "$RUNNER_TEMP/publication-history.json"
+
+      - name: Capture frozen candidates and evidence once
+        run: |
+          python scripts/generate_report.py \
+            --output "$RUNNER_TEMP/rules-baseline.md" \
+            --publication-history "$RUNNER_TEMP/publication-history.json" \
+            --evaluation-output "$RUNNER_TEMP/model-candidates.json" \
+            --evaluation-defer-article-content
+          python -m scripts.enrich_model_snapshot "$RUNNER_TEMP/model-candidates.json" \
+            --output "$RUNNER_TEMP/model-capture.json"
+
+      - name: Compare Clef models on identical frozen snapshot
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MODEL_A: ${{ inputs.model_a }}
+          MODEL_B: ${{ inputs.model_b }}
+        run: |
+          python -m scripts.compare_clef_models "$RUNNER_TEMP/model-capture.json" \
+            --model-a "$MODEL_A" \
+            --model-b "$MODEL_B" \
+            --fetch-missing-links \
+            --output-dir "$RUNNER_TEMP/clef-comparison"
+          cat "$RUNNER_TEMP/clef-comparison/diff.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload sanitized comparison artifacts (no article text or credentials)
+        uses: actions/upload-artifact@v7
+        with:
+          name: clef-comparison-${{ inputs.model_a }}-vs-${{ inputs.model_b }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/clef-comparison/
+          retention-days: 14
+          if-no-files-found: error

@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from scripts import generate_report as report
-from scripts.cloudflare_assessment import MODEL, CloudflareAssessmentProvider
+from scripts.cloudflare_assessment import MODEL, MODELS, CloudflareAssessmentProvider
 from scripts.model_assessment import (
     QUESTION_SHA256,
     QUESTION_VERSION,
@@ -678,6 +678,12 @@ def main(argv=None):
         type=Path,
         help="Replay supplemental links.json outcomes without rechecking URLs.",
     )
+    parser.add_argument(
+        "--model",
+        choices=tuple(MODELS),
+        default="clef-2",
+        help="Cloudflare Clef model selector.",
+    )
     parser.add_argument("--revision", default="")
     parser.add_argument(
         "--cloudflare",
@@ -704,10 +710,13 @@ def main(argv=None):
         supplemental = (
             json.loads(args.link_outcomes.read_text()) if args.link_outcomes else None
         )
+        selected_model = MODELS[args.model]
         result = compare(
             json.loads(raw),
             mode=args.mode,
-            provider=LazyCloudflare(args.request_limit, args.input_byte_limit)
+            provider=LazyCloudflare(
+                args.request_limit, args.input_byte_limit, model=selected_model
+            )
             if args.cloudflare
             else None,
             cache=cache,
@@ -715,6 +724,7 @@ def main(argv=None):
             link_request_limit=args.link_request_limit,
             evidence_arm=args.evidence_arm,
             frozen_links=supplemental,
+            model=selected_model,
         )
     except (ValueError, TypeError, KeyError, OSError, AssessmentError):
         parser.error(

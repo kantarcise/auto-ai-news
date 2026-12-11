@@ -32,21 +32,26 @@ The existing repository variable `CLOUDFLARE_ACCOUNT_ID` and secret `CLOUDFLARE_
 
 `REPORT_ASSESSMENT_MODEL` is a separate repository variable used by the selection step:
 
-- Unset or `clef`: regular `@cf/cloudflare/clef` (trial default).
-- `clef-flash`: the previously used `@cf/cloudflare/clef-flash`.
+- Unset or `clef-2`: `@cf/cloudflare/clef-2` (default; same $0.240/M input-only pricing as Clef 1, faster on long-context inputs).
+- `clef`: `@cf/cloudflare/clef` (first-generation Clef rollback).
+- `clef-flash`: `@cf/cloudflare/clef-flash` ($0.038/M input-only rollback).
 - Other values are rejected by the production CLI; the optional-step recovery publishes the labeled rules baseline.
 
-To return to flash for the next run, without changing the policy or code:
-
-```bash
-gh variable set REPORT_ASSESSMENT_MODEL --body clef-flash
-```
-
-To select regular Clef again:
+To roll back to first-generation Clef or flash for the next run, without changing the policy or code:
 
 ```bash
 gh variable set REPORT_ASSESSMENT_MODEL --body clef
+# or
+gh variable set REPORT_ASSESSMENT_MODEL --body clef-flash
 ```
+
+To select Clef 2 again:
+
+```bash
+gh variable set REPORT_ASSESSMENT_MODEL --body clef-2
+```
+
+To compare two Clef models side by side on the exact same frozen live capture without modifying any GitHub Release, run the manual `Compare Clef Models (Dry Run)` workflow (`.github/workflows/compare-clef-models.yml`) or `python -m scripts.compare_clef_models <snapshot.json> --model-a clef --model-b clef-2 --output-dir <dir>`.
 
 Both model paths use the selected ID consistently in the endpoint, request selector, response validation, assessment records, cache identity and report disclosure. Cached assessments from one model are not reused for the other. The unpublished comparison tools default to regular Clef too; historical results and releases are not rewritten. Direct Python callers can pass either supported full model ID via `model=` to the provider and comparison.
 

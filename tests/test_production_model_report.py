@@ -163,16 +163,18 @@ class ProductionTests(unittest.TestCase):
                         str(status),
                     ]
                 )
-            factory.assert_called_once_with(100, 1_000_000, model="@cf/cloudflare/clef")
+            factory.assert_called_once_with(
+                100, 1_000_000, model="@cf/cloudflare/clef-2"
+            )
             self.assertIn("AI topic 1", output.read_text())
-            self.assertIn("Cloudflare Clef", output.read_text())
+            self.assertIn("Cloudflare Clef-2", output.read_text())
             self.assertEqual(
                 json.loads(status.read_text())["selection"], "model-assisted"
             )
             self.assertNotIn("Synthetic AI measurements", status.read_text())
             audit = json.loads(status.read_text())
             self.assertIn("question_version", audit)
-            self.assertEqual(audit["model"], "@cf/cloudflare/clef")
+            self.assertEqual(audit["model"], "@cf/cloudflare/clef-2")
             self.assertEqual(len(audit["decisions"]), 2)
             self.assertEqual(audit["decisions"][1]["reason"], "model_ai_subject_yes")
             self.assertEqual(
@@ -220,6 +222,39 @@ class ProductionTests(unittest.TestCase):
             self.assertEqual(audit["selection"], "model-assisted")
             self.assertEqual(audit["model"], "@cf/cloudflare/clef-flash")
             self.assertIn("Selection uses Cloudflare Clef-flash", output.read_text())
+            self.assertIn("AI topic 1", output.read_text())
+
+    def test_clef_v1_cli_rollback_selects_clef_and_discloses_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline, capture = root / "baseline.md", root / "capture.json"
+            output, status = root / "report.md", root / "status.json"
+            baseline.write_text(self.baseline())
+            capture.write_text(json.dumps(snapshot([row(0), row(1, admit=False)])))
+            with patch.object(
+                production.comparison,
+                "LazyCloudflare",
+                return_value=Provider(model="@cf/cloudflare/clef"),
+            ) as factory:
+                production.main(
+                    [
+                        "--baseline-report",
+                        str(baseline),
+                        "--snapshot",
+                        str(capture),
+                        "--output",
+                        str(output),
+                        "--status-output",
+                        str(status),
+                        "--model",
+                        "clef",
+                    ]
+                )
+            factory.assert_called_once_with(100, 1_000_000, model="@cf/cloudflare/clef")
+            audit = json.loads(status.read_text())
+            self.assertEqual(audit["selection"], "model-assisted")
+            self.assertEqual(audit["model"], "@cf/cloudflare/clef")
+            self.assertIn("Selection uses Cloudflare Clef with", output.read_text())
             self.assertIn("AI topic 1", output.read_text())
 
     def test_models_do_not_share_cached_assessments(self):
