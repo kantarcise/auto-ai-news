@@ -71,17 +71,24 @@ jobs:
           MODEL_A: ${{ inputs.model_a }}
           MODEL_B: ${{ inputs.model_b }}
         run: |
+          set +e
           python -m scripts.compare_clef_models "$RUNNER_TEMP/model-capture.json" \
             --model-a "$MODEL_A" \
             --model-b "$MODEL_B" \
             --fetch-missing-links \
             --output-dir "$RUNNER_TEMP/clef-comparison"
-          cat "$RUNNER_TEMP/clef-comparison/diff.md" >> "$GITHUB_STEP_SUMMARY"
+          status=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/clef-comparison/diff.md" ]; then
+            cat "$RUNNER_TEMP/clef-comparison/diff.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
 
       - name: Upload sanitized comparison artifacts (no article text or credentials)
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: clef-comparison-${{ inputs.model_a }}-vs-${{ inputs.model_b }}-${{ github.run_id }}
           path: ${{ runner.temp }}/clef-comparison/
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn

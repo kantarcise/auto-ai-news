@@ -34,14 +34,16 @@ def compare_two_models(
         production=production,
         model=full_a,
     )
-    # Reuse frozen link outcomes from arm A so both models see identical link checks.
+    # Reuse frozen link outcomes from arm A while allowing arm B to check
+    # newly admitted URLs within the shared link request budget.
+    remaining_links = max(0, link_request_limit - result_a["new_link_requests"])
     result_b = comparison.compare(
         snapshot,
         mode="shadow",
         provider=provider_b,
-        fetch_missing_links=False,
+        fetch_missing_links=fetch_missing_links and remaining_links > 0,
         frozen_links=result_a["link_outcomes"],
-        link_request_limit=link_request_limit,
+        link_request_limit=max(1, remaining_links),
         production=production,
         model=full_b,
     )
@@ -85,6 +87,8 @@ def render_model_comparison(paired):
     removed = [sel_a[url] for url in sel_a if url not in sel_b]
     shared = [url for url in sel_b if url in sel_a]
 
+    both_complete = res_a["status"] == "complete" and res_b["status"] == "complete"
+
     lines = [
         f"# Side-by-side Clef comparison: `{label_a}` vs `{label_b}`",
         "",
@@ -98,12 +102,10 @@ def render_model_comparison(paired):
         + " |",
         "| :--- | ---: | ---: |",
         f"| Status | `{res_a['status']}` | `{res_b['status']}` |",
-        f"| Selected stories | {len(sel_a)} | {len(sel_b)} |",
+        f"| Selected stories | {len(sel_a) if res_a['status'] == 'complete' else 'n/a'} | {len(sel_b) if res_b['status'] == 'complete' else 'n/a'} |",
         f"| Runtime (s) | {res_a['runtime_seconds']:.2f} | {res_b['runtime_seconds']:.2f} |",
         f"| Assessment calls | {usage_a['new_assessment_attempts']} | {usage_b['new_assessment_attempts']} |",
         f"| Reported input tokens | {usage_a['reported_input_tokens']} | {usage_b['reported_input_tokens']} |",
-        "",
-        f"Overlap: **{len(shared)}** shared stories, **+{len(added)}** added by `{label_b}`, **-{len(removed)}** removed compared to `{label_a}`.",
         "",
     ]
 
@@ -114,6 +116,20 @@ def render_model_comparison(paired):
         if res_b["failure"]:
             lines.append(f"- `{label_b}`: `{res_b['failure'].get('code', 'unknown')}`")
         lines.append("")
+
+    if not both_complete:
+        lines.append(
+            "Comparison incomplete: story and label differences are suppressed because one or both arms did not complete."
+        )
+        lines.append("")
+        return "\n".join(lines)
+
+    lines.extend(
+        [
+            f"Overlap: **{len(shared)}** shared stories, **+{len(added)}** added by `{label_b}`, **-{len(removed)}** removed compared to `{label_a}`.",
+            "",
+        ]
+    )
 
     lines.append(f"## Stories added by `{label_b}` ({len(added)})")
     if added:
@@ -244,7 +260,11 @@ def main(argv=None):
     (args.output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    return 0
+    both_complete = (
+        paired["result_a"]["status"] == "complete"
+        and paired["result_b"]["status"] == "complete"
+    )
+    return 0 if both_complete else 1
 
 
 if __name__ == "__main__":
