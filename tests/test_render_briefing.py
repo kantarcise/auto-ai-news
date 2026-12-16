@@ -270,7 +270,16 @@ class RenderBriefingTests(unittest.TestCase):
                 "report_date": "2026-12-03",
                 "story_count": 10,
                 "active_frontier_labs": [
-                    {"publisher": "OpenAI", "category": "frontier_lab", "count": 1}
+                    {
+                        "publisher": "OpenAI",
+                        "category": "frontier_lab",
+                        "story_count": 1,
+                    },
+                    {
+                        "publisher": "YesterdayOnly",
+                        "category": "research",
+                        "story_count": 2,
+                    },
                 ],
             }
         ]
@@ -282,6 +291,9 @@ class RenderBriefingTests(unittest.TestCase):
             history_records=structured_history,
         )
         self.assertIn("Active frontier & research labs (7d)", rendered_7d)
+        self.assertIn("YesterdayOnly (2)", rendered_7d)
+        # Sample briefing has 2 OpenAI stories today + 1 yesterday = 3.
+        self.assertIn("OpenAI (3)", rendered_7d)
 
     def test_flat_layout_handles_missing_published_date(self):
         briefing = _make_quiet_day_briefing()
