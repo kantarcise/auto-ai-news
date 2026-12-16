@@ -14,6 +14,10 @@ permissions:
 
 env:
   REPORT_SELECTION_MODE: ${{ vars.REPORT_SELECTION_MODE || 'model-assisted' }}
+  REPORT_LAYOUT: ${{ vars.REPORT_LAYOUT || 'pillars' }}
+  REPORT_INSIGHTS: ${{ vars.REPORT_INSIGHTS || 'on' }}
+  REPORT_VITALS: ${{ vars.REPORT_VITALS || 'on' }}
+  REPORT_TITLE_GLOSS: ${{ vars.REPORT_TITLE_GLOSS || 'on' }}
 
 jobs:
   generate:
@@ -40,12 +44,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.publication_history --output "$RUNNER_TEMP/publication-history.json"
 
-      - name: Validate selection mode
+      - name: Validate report configuration
         run: |
           case "$REPORT_SELECTION_MODE" in
             rules|model-assisted) ;;
             *) echo "Invalid REPORT_SELECTION_MODE; use rules or model-assisted."; exit 1 ;;
           esac
+          case "$REPORT_LAYOUT" in
+            pillars|flat) ;;
+            *) echo "Invalid REPORT_LAYOUT; use pillars or flat."; exit 1 ;;
+          esac
+          for flag_name in REPORT_INSIGHTS REPORT_VITALS REPORT_TITLE_GLOSS; do
+            flag_value="${!flag_name}"
+            case "$flag_value" in
+              on|off) ;;
+              *) echo "Invalid ${flag_name}; use on or off."; exit 1 ;;
+            esac
+          done
 
       - name: Save rules fallback and frozen candidates
         run: |
@@ -84,7 +99,8 @@ jobs:
             --mode "$REPORT_SELECTION_MODE" \
             --model "$REPORT_ASSESSMENT_MODEL" \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
-            --status-output "$RUNNER_TEMP/model-status/status.json"
+            --status-output "$RUNNER_TEMP/model-status/status.json" \
+            --briefing-output "$RUNNER_TEMP/briefing.json"
 
       - name: Recover rules report after failed or timed-out optional stage
         if: steps.selection.outcome != 'success'
@@ -93,7 +109,8 @@ jobs:
             --baseline-report "$RUNNER_TEMP/rules-baseline.md" \
             --force-fallback \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
-            --status-output "$RUNNER_TEMP/model-status/status.json"
+            --status-output "$RUNNER_TEMP/model-status/status.json" \
+            --briefing-output "$RUNNER_TEMP/briefing.json"
 
       - name: Save selection status without article text or credentials
         continue-on-error: true
@@ -116,6 +133,27 @@ jobs:
             --report "$RUNNER_TEMP/daily-ai-news.md" \
             --snapshot "$RUNNER_TEMP/model-capture.json" \
             --selection-status "$RUNNER_TEMP/model-status/status.json"
+
+      - name: Render v2 briefing
+        if: env.REPORT_LAYOUT != 'flat' || env.REPORT_INSIGHTS == 'on' || env.REPORT_VITALS == 'on' || env.REPORT_TITLE_GLOSS == 'on'
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          python -m scripts.render_briefing \
+            --briefing "$RUNNER_TEMP/briefing.json" \
+            --clairic-report "$RUNNER_TEMP/daily-ai-news.md" \
+            --flat-fallback-report "$RUNNER_TEMP/daily-ai-news.md" \
+            --publication-history "$RUNNER_TEMP/publication-history.json" \
+            --layout "$REPORT_LAYOUT" \
+            --insights "$REPORT_INSIGHTS" \
+            --vitals "$REPORT_VITALS" \
+            --title-gloss "$REPORT_TITLE_GLOSS" \
+            --output "$RUNNER_TEMP/daily-ai-news-v2.md" \
+            --status-output "$RUNNER_TEMP/model-status/render-status.json"
+          mv "$RUNNER_TEMP/daily-ai-news-v2.md" "$RUNNER_TEMP/daily-ai-news.md"
 
       - name: Publish daily release
         env:
