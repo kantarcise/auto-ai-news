@@ -145,10 +145,12 @@ def _render_flat_stories_markdown(briefing: dict[str, Any]) -> str:
         lines.append(f"{idx}. {title_link}  ")
 
         stars = "★" * story["stars"] + "☆" * (5 - story["stars"])
+        published = story.get("published")
+        date_label = published[:10] if isinstance(published, str) else "Date unknown"
         meta_parts = [
             stars,
             markdown_escape(story["source"]),
-            story["published"][:10],
+            date_label,
         ]
         read_label = reading_time.format_read_time(story)
         if read_label:
@@ -181,6 +183,10 @@ def _render_flat_stories_markdown(briefing: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip()
 
 
+def _release_tag_url(date: str) -> str:
+    return f"https://github.com/kantarcise/auto-ai-news/releases/tag/daily-{date}"
+
+
 def _render_catch_up_markdown(briefing: dict[str, Any]) -> str:
     catch_up = briefing.get("catch_up") or []
     if not catch_up:
@@ -188,8 +194,8 @@ def _render_catch_up_markdown(briefing: dict[str, Any]) -> str:
     lines = [
         "<details>",
         (
-            f"<summary>Catch-up: {len(catch_up)} previously included "
-            f"{'story' if len(catch_up) == 1 else 'stories'}</summary>"
+            f"<summary>Previously included — catch up ({len(catch_up)} "
+            f"{'story' if len(catch_up) == 1 else 'stories'})</summary>"
         ),
         "",
     ]
@@ -197,9 +203,40 @@ def _render_catch_up_markdown(briefing: dict[str, Any]) -> str:
         link = markdown_link(entry["title"], entry["url"])
         source = markdown_escape(entry["source"])
         prev_date = entry["previous_report_date"]
-        lines.append(f"- {link} · {source} _(first included {prev_date})_")
+        earlier_report = markdown_link(prev_date, _release_tag_url(prev_date))
+        lines.append(f"- {link} · {source} · Last included: {earlier_report}")
     lines.append("")
     lines.append("</details>")
+    return "\n".join(lines)
+
+
+def _render_previous_reports_markdown(briefing: dict[str, Any]) -> str:
+    previous_dates = briefing.get("previous_report_dates") or []
+    if not previous_dates and not briefing.get("history_enabled"):
+        return ""
+    dates = sorted(set(previous_dates), reverse=True)[:14]
+    lines = [
+        "<details>",
+        "<summary>Previous daily reports</summary>",
+        "",
+        "Missed a few days? Read up to 14 earlier reports below, newest first. Dates are in UTC.",
+        "",
+    ]
+    for date in dates:
+        lines.append(f"- {markdown_link(date, _release_tag_url(date))}")
+    if not dates:
+        lines.append("- No earlier reports recorded.")
+    lines.extend(
+        [
+            "",
+            markdown_link(
+                "View full report history",
+                "https://github.com/kantarcise/auto-ai-news/releases",
+            ),
+            "",
+            "</details>",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -339,16 +376,10 @@ def render_briefing(
             working, clairic_report_text
         )
 
-    # Preserve baseline flat report directly when no structured stories were captured
-    # (e.g. rules-only or forced-fallback minimal briefing whose stories only exist in
-    # flat_fallback_report), or when layout == 'flat' with a minimal briefing.
-    minimal_unstructured = (
-        flat_fallback_report is not None
-        and not working["stories"]
-        and working["selection"] in {"rules", "rules-fallback"}
-        and (layout == "flat" or bool(working.get("receipt_urls")))
-    )
-    if minimal_unstructured:
+    # Preserve supplied flat Markdown for every minimal briefing (where no structured
+    # stories/diagnostics were captured, e.g. rules-only or fallback/validation-error
+    # minimal briefings) so a valid report is never overwritten with zero stories.
+    if flat_fallback_report is not None and working.get("minimal") is True:
         status = {
             "layout": layout,
             "selection": working["selection"],
@@ -471,6 +502,10 @@ def render_briefing(
     catch_up_md = _render_catch_up_markdown(enriched)
     if catch_up_md:
         sections.append(catch_up_md)
+
+    previous_reports_md = _render_previous_reports_markdown(enriched)
+    if previous_reports_md:
+        sections.append(previous_reports_md)
 
     if vitals_md:
         sections.append(vitals_md)

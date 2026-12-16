@@ -227,6 +227,10 @@ def _normalize_history_records(
             continue
         story_count = _extract_story_count(record)
         labs = _extract_lab_entries(record)
+        has_labs = bool(labs) or any(
+            record.get(key) is not None
+            for key in ("stories", "active_frontier_labs", "labs", "publishers")
+        )
         has_diag, skipped = _extract_skipped_diagnostics(record)
 
         existing = by_date.get(record_date)
@@ -235,6 +239,7 @@ def _normalize_history_records(
                 "report_date": record_date,
                 "story_count": story_count,
                 "labs": list(labs),
+                "has_labs": has_labs,
                 "has_diagnostics": has_diag,
                 "skipped_sources": dict(skipped),
             }
@@ -244,6 +249,8 @@ def _normalize_history_records(
                     existing["story_count"] = story_count
                 else:
                     existing["story_count"] = max(existing["story_count"], story_count)
+            if has_labs:
+                existing["has_labs"] = True
             if labs:
                 existing["labs"].extend(labs)
             if has_diag:
@@ -354,6 +361,7 @@ def compute_vitals(
         "report_date": today,
         "story_count": today_count,
         "labs": today_labs,
+        "has_labs": True,
         "has_diagnostics": today_has_diag,
         "skipped_sources": today_skipped,
     }
@@ -507,6 +515,9 @@ def compute_vitals(
     else:
         disabled_set = set()
 
+    historical_lab_days = sum(
+        1 for rec in current_window_records[:-1] if rec.get("has_labs")
+    )
     historical_diag_days = sum(
         1 for rec in current_window_records[:-1] if rec["has_diagnostics"]
     )
@@ -563,6 +574,7 @@ def compute_vitals(
             "prior_days_with_data": prior_days,
             "current_unknown_story_count_days": current_unknown_days,
             "prior_unknown_story_count_days": prior_unknown_days,
+            "historical_lab_days": historical_lab_days,
             "history_status": history_status,
         },
         "volume": {
@@ -666,7 +678,7 @@ def render_vitals_markdown(
         )
 
     # 2. Active frontier labs & research publishers
-    lab_scope = "today" if history_status == "empty" else "7d"
+    lab_scope = "7d" if window.get("historical_lab_days", 0) > 0 else "today"
     if labs:
         formatted_labs = ", ".join(
             f"{markdown_escape(item['publisher'])} ({item['story_count']})"

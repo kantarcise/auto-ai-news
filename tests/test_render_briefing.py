@@ -85,7 +85,25 @@ class RenderBriefingTests(unittest.TestCase):
             "(JuiceFS P2P Warmup: Sharing Cache Across GPU Nodes)",
             rendered,
         )
-        self.assertIn("Catch-up: 2 previously included stories", rendered)
+        self.assertIn(
+            "Previously included — catch up (2 stories)",
+            rendered,
+        )
+        self.assertIn(
+            "Last included: [2026\\-12\\-03](https://github.com/kantarcise/auto-ai-news/releases/tag/daily-2026-12-03)",
+            rendered,
+        )
+        self.assertNotIn("first included", rendered)
+        self.assertIn("<summary>Previous daily reports</summary>", rendered)
+        for prev_date in briefing["previous_report_dates"]:
+            self.assertIn(
+                f"https://github.com/kantarcise/auto-ai-news/releases/tag/daily-{prev_date}",
+                rendered,
+            )
+        self.assertIn(
+            "[View full report history](https://github.com/kantarcise/auto-ai-news/releases)",
+            rendered,
+        )
         self.assertIn("7-Day AI Vitals", rendered)
         self.assertIn("Reading-time coverage:", rendered)
         self.assertNotIn("Read time unknown", rendered)
@@ -171,6 +189,44 @@ class RenderBriefingTests(unittest.TestCase):
         self.assertEqual(rendered, baseline)
         self.assertTrue(status["used_flat_fallback_report"])
 
+    def test_minimal_model_assisted_and_empty_receipt_rules_preserve_flat_report(self):
+        model_report = (
+            "# Daily AI News\n\n1 new story.\n\n"
+            "1. **[One AI Story](https://example.com/story)**\n\n"
+            '<!-- auto-ai-news-publication-v1: {"schema_version": 1, "report_date": "2026-12-04", "urls": ["https://example.com/story"]} -->\n'
+        )
+        minimal_model = briefing_schema.build_minimal_briefing(
+            model_report,
+            selection="model-assisted",
+            model="@cf/cloudflare/clef",
+            policy="content-shadow-v1",
+        )
+        rendered_model, status_model = render_briefing.render_briefing(
+            minimal_model,
+            layout="pillars",
+            flat_fallback_report=model_report,
+        )
+        self.assertEqual(rendered_model, model_report)
+        self.assertTrue(status_model["used_flat_fallback_report"])
+
+        empty_rules_report = (
+            "# Daily AI News\n\n0 new stories.\n\n"
+            "- **Broken Source:** Skipped: HTTP 503\n\n"
+            '<!-- auto-ai-news-publication-v1: {"schema_version": 1, "report_date": "2026-12-04", "urls": []} -->\n'
+        )
+        minimal_empty_rules = briefing_schema.build_minimal_briefing(
+            empty_rules_report,
+            selection="rules",
+        )
+        rendered_rules, status_rules = render_briefing.render_briefing(
+            minimal_empty_rules,
+            layout="pillars",
+            flat_fallback_report=empty_rules_report,
+        )
+        self.assertEqual(rendered_rules, empty_rules_report)
+        self.assertIn("Broken Source", rendered_rules)
+        self.assertTrue(status_rules["used_flat_fallback_report"])
+
     def test_empty_briefing_renders_quiet_day_and_empty_receipt(self):
         briefing = _load_sample()
         briefing["stories"] = []
@@ -181,13 +237,64 @@ class RenderBriefingTests(unittest.TestCase):
             briefing,
             enable_title_gloss=False,
             insights_request_fn=lambda _: "[]",
+            flat_fallback_report="# Unused flat fallback\n",
         )
         self.assertIn("0 new stories", rendered)
         self.assertIn("## Daily AI Pulse — Quiet Day", rendered)
         self.assertNotIn("## Today's Key Shifts", rendered)
+        self.assertFalse(status["used_flat_fallback_report"])
         self.assertEqual(status["story_count"], 0)
         receipt = json.loads(RECEIPT.findall(rendered)[0])
         self.assertEqual(receipt["urls"], [])
+
+    def test_receipt_only_history_labels_labs_today_not_7d(self):
+        briefing = _load_sample()
+        receipt_only_history = {
+            "report_date": "2026-12-04",
+            "published": {
+                "2026-12-03": ["https://example.com/prior-1"],
+            },
+        }
+        rendered, _ = render_briefing.render_briefing(
+            briefing,
+            enable_insights=False,
+            enable_vitals=True,
+            enable_title_gloss=False,
+            history_records=receipt_only_history,
+        )
+        self.assertIn("Active frontier & research labs (today)", rendered)
+        self.assertNotIn("Active frontier & research labs (7d)", rendered)
+
+        structured_history = [
+            {
+                "report_date": "2026-12-03",
+                "story_count": 10,
+                "active_frontier_labs": [
+                    {"publisher": "OpenAI", "category": "frontier_lab", "count": 1}
+                ],
+            }
+        ]
+        rendered_7d, _ = render_briefing.render_briefing(
+            briefing,
+            enable_insights=False,
+            enable_vitals=True,
+            enable_title_gloss=False,
+            history_records=structured_history,
+        )
+        self.assertIn("Active frontier & research labs (7d)", rendered_7d)
+
+    def test_flat_layout_handles_missing_published_date(self):
+        briefing = _make_quiet_day_briefing()
+        briefing["stories"][0]["published"] = None
+        rendered, status = render_briefing.render_briefing(
+            briefing,
+            layout="flat",
+            enable_insights=False,
+            enable_vitals=False,
+            enable_title_gloss=False,
+        )
+        self.assertIn("Date unknown", rendered)
+        self.assertEqual(status["layout"], "flat")
 
     def test_quiet_day_fixture_skips_insights_and_keeps_receipt(self):
         quiet = _make_quiet_day_briefing()

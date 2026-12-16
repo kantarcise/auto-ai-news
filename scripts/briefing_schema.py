@@ -253,17 +253,22 @@ def _validate_story(story: Any, index: int, *, selection: str) -> None:
         _require_non_empty_str(story["title_gloss"], f"{prefix}.title_gloss")
 
 
+OPTIONAL_TOP_LEVEL_KEYS = frozenset({"minimal"})
+
+
 def validate_briefing(data: Any) -> dict[str, Any]:
     """Validate a briefing.json payload and return it if valid."""
     if not isinstance(data, dict):
         raise TypeError("briefing must be a mapping")
     keys = set(data.keys())
-    if keys != REQUIRED_TOP_LEVEL_KEYS:
-        missing = sorted(REQUIRED_TOP_LEVEL_KEYS - keys)
-        extra = sorted(keys - REQUIRED_TOP_LEVEL_KEYS)
+    missing = sorted(REQUIRED_TOP_LEVEL_KEYS - keys)
+    extra = sorted(keys - REQUIRED_TOP_LEVEL_KEYS - OPTIONAL_TOP_LEVEL_KEYS)
+    if missing or extra:
         raise ValueError(
             f"briefing keys mismatch (missing={missing}, unexpected={extra})"
         )
+    if "minimal" in data and type(data["minimal"]) is not bool:
+        raise ValueError("minimal must be a boolean")
     if (
         _require_non_bool_int(data["schema_version"], "schema_version")
         != SCHEMA_VERSION
@@ -598,6 +603,7 @@ def build_minimal_briefing(
             "legacy_release_count": 0,
             "diagnostics": [],
             "receipt_urls": receipt_urls,
+            "minimal": True,
         }
     )
 
