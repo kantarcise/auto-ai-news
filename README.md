@@ -2,9 +2,9 @@
 
 Daily AI news reports from validated research and engineering sources.
 
-Reports are published as GitHub Releases so each day has a stable, dated entry with clickable links, star ratings, reading-time estimates, and skipped-source notes.
+Reports are published as GitHub Releases so each day has a stable, dated entry with a Daily AI Pulse summary, optional grounded "Today's Key Shifts" digest, four scannable pillars (with same-day platform availability rollups), clickable links, star ratings, reading-time estimates, collapsible 7-Day AI Vitals, and skipped-source notes.
 
-Reports use a ranked article list with source names and UTC publication dates. Ratings are heuristic ranks; reading times estimate explicit RSS/Atom content when at least 100 words are available. For selected stories with insufficient feed text, bounded HTML retrieval attempts to extract the article body. Successful estimates say “extracted body”; unavailable or short bodies show “Read time unknown.” See [content extraction limits](docs/content-extraction.md). Feed content is not guaranteed to be the full linked article; estimates round up at 225 words per minute. Source diagnostics and methodology appear in expandable sections.
+Ratings and Daily Pulse classifications are transparent heuristics, not editorial quality grades. Reading times estimate explicit RSS/Atom feed content or captured article bodies at 225 words per minute (100-word minimum); partial bodies are marked with `+` (e.g., `~9+ min (partial body)`), and unavailable estimates are omitted from individual cards and summarized in diagnostics. See [content extraction limits](docs/content-extraction.md). Source diagnostics and methodology appear in expandable sections.
 
 Latest report: https://github.com/kantarcise/auto-ai-news/releases/latest
 
@@ -33,7 +33,7 @@ python3 scripts/generate_report.py --lookback-hours 48 --output /tmp/daily-ai-ne
 
 The GitHub Actions workflow is scheduled every day at `06:15 UTC` and can also be started manually from the Actions tab. GitHub may delay scheduled starts. It creates or updates a release named `Daily AI News - YYYY-MM-DD` with the tag `daily-YYYY-MM-DD`.
 
-Daily automation defaults to regular Cloudflare Clef decisions for a one-week owner-reviewed trial on best-effort article evidence. It can recover relevant stories missed by title/summary rules; engineering detail breaks equal-score ties, while the existing heuristic scores and publisher limits remain. Set repository variable `REPORT_ASSESSMENT_MODEL=clef-flash` to return to the previous model. If model selection fails, the entire daily report uses the original rules with a visible fallback notice. Set `REPORT_SELECTION_MODE=rules` for rules-only rollback without inference. Local generator commands above remain rules-only. Model-selected reading times use captured feed text rather than supplemental model evidence. See [production selection, limits, usage and rollback](docs/model-assisted-production.md). The separate model-comparison workflow is now manual-only; existing trial releases are retained.
+Daily automation runs Cloudflare Clef model-assisted selection, Clairic source excerpts, and the v2 briefing renderer (`scripts/render_briefing.py`) from the versioned `briefing.json` contract. Independent repository variables control rollout and instant rollback without code changes: `REPORT_LAYOUT=pillars|flat`, `REPORT_INSIGHTS=on|off`, `REPORT_VITALS=on|off`, `REPORT_TITLE_GLOSS=on|off`, `REPORT_CLAIRIC=on|off`, `REPORT_ASSESSMENT_MODEL=clef|clef-2|clef-flash`, and `REPORT_SELECTION_MODE=model-assisted|rules`. If model selection fails, the entire daily report uses the original rules with a visible fallback notice. Local generator commands above remain rules-only. See [production selection, limits, usage and rollback](docs/model-assisted-production.md). The separate model-comparison workflows are manual-only; existing trial releases are retained.
 
 Merging a freshness change does not rerun a deployment or edit historical releases. The next scheduled or manual run uses the new selection policy; a manual run on the same UTC date updates that day’s release.
 

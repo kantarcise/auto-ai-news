@@ -93,8 +93,13 @@ def history_records_from_publication_history(
     return records
 
 
-def _extract_lab_entries(record: Mapping[str, Any]) -> list[tuple[str, str, int]]:
-    """Extract (publisher, category, count) tuples for frontier_lab/research stories."""
+_LAB_LIST_KEYS = ("active_frontier_labs", "active_labs", "frontier_publishers")
+
+
+def _extract_lab_entries(
+    record: Mapping[str, Any],
+) -> tuple[bool, list[tuple[str, str, int]]]:
+    """Return (has_lab_info, [(publisher, category, count)]) for frontier/research stories."""
     entries: list[tuple[str, str, int]] = []
     stories = record.get("stories")
     if isinstance(stories, list):
@@ -107,12 +112,14 @@ def _extract_lab_entries(record: Mapping[str, Any]) -> list[tuple[str, str, int]
             publisher = story.get("publisher") or story.get("source") or ""
             if isinstance(publisher, str) and publisher.strip():
                 entries.append((normalize_space(publisher), str(category), 1))
-        return entries
+        return True, entries
 
-    for key in ("active_labs", "frontier_publishers"):
+    has_lab_info = False
+    for key in _LAB_LIST_KEYS:
         raw_labs = record.get(key)
         if not isinstance(raw_labs, list):
             continue
+        has_lab_info = True
         for item in raw_labs:
             if isinstance(item, str) and item.strip():
                 entries.append((normalize_space(item), "frontier_lab", 1))
@@ -126,7 +133,7 @@ def _extract_lab_entries(record: Mapping[str, Any]) -> list[tuple[str, str, int]
                 raw_count = item.get("count", item.get("story_count", 1))
                 count = raw_count if type(raw_count) is int and raw_count > 0 else 1
                 entries.append((normalize_space(name), str(category), count))
-    return entries
+    return has_lab_info, entries
 
 
 def _extract_skipped_diagnostics(
@@ -226,7 +233,7 @@ def _normalize_history_records(
         if record_date >= today:
             continue
         story_count = _extract_story_count(record)
-        labs = _extract_lab_entries(record)
+        has_labs, labs = _extract_lab_entries(record)
         has_diag, skipped = _extract_skipped_diagnostics(record)
 
         existing = by_date.get(record_date)
@@ -235,6 +242,7 @@ def _normalize_history_records(
                 "report_date": record_date,
                 "story_count": story_count,
                 "labs": list(labs),
+                "has_labs": has_labs,
                 "has_diagnostics": has_diag,
                 "skipped_sources": dict(skipped),
             }
@@ -244,6 +252,8 @@ def _normalize_history_records(
                     existing["story_count"] = story_count
                 else:
                     existing["story_count"] = max(existing["story_count"], story_count)
+            if has_labs:
+                existing["has_labs"] = True
             if labs:
                 existing["labs"].extend(labs)
             if has_diag:
@@ -347,13 +357,14 @@ def compute_vitals(
     if not isinstance(today_stories, list):
         raise TypeError("briefing.stories must be a list")
     today_count = len(today_stories)
-    today_labs = _extract_lab_entries(briefing)
+    _, today_labs = _extract_lab_entries(briefing)
     today_has_diag, today_skipped = _extract_skipped_diagnostics(briefing)
 
     today_record = {
         "report_date": today,
         "story_count": today_count,
         "labs": today_labs,
+        "has_labs": True,
         "has_diagnostics": today_has_diag,
         "skipped_sources": today_skipped,
     }
@@ -507,6 +518,9 @@ def compute_vitals(
     else:
         disabled_set = set()
 
+    historical_lab_days = sum(
+        1 for rec in current_window_records[:-1] if rec.get("has_labs")
+    )
     historical_diag_days = sum(
         1 for rec in current_window_records[:-1] if rec["has_diagnostics"]
     )
@@ -563,6 +577,7 @@ def compute_vitals(
             "prior_days_with_data": prior_days,
             "current_unknown_story_count_days": current_unknown_days,
             "prior_unknown_story_count_days": prior_unknown_days,
+            "historical_lab_days": historical_lab_days,
             "history_status": history_status,
         },
         "volume": {
@@ -666,7 +681,7 @@ def render_vitals_markdown(
         )
 
     # 2. Active frontier labs & research publishers
-    lab_scope = "today" if history_status == "empty" else "7d"
+    lab_scope = "7d" if window.get("historical_lab_days", 0) > 0 else "today"
     if labs:
         formatted_labs = ", ".join(
             f"{markdown_escape(item['publisher'])} ({item['story_count']})"

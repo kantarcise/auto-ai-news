@@ -91,3 +91,11 @@ Tests also cover script-heavy/oversized responses, caching, request budgets,
 feed preference, missing evidence and identical rendered baseline reports with
 capture enabled or disabled. Cloudflare assessments and editorial A/B policy
 remain later steps of #38.
+
+## Reusing captured evidence for v2 reading times
+
+In the v2 briefing pipeline (`scripts/reading_time.py` wired via `scripts/render_briefing.py`), `briefing.json` carries sanitized `evidence_stats` (`word_count`, `provenance`, `completeness`, `truncated`) from the already-captured article evidence with zero additional HTTP requests or LLM calls:
+
+- Existing feed-derived estimates (`rss_content` / `atom_content` with `>= 100` words) are kept as `~N min (feed content)`.
+- Otherwise, `article_body` evidence with `>= 100` words is estimated at `math.ceil(word_count / 225)` and labeled `~N+ min (partial body)` when `completeness == "partial"` or `truncated` is true, or `~N min (extracted body)` otherwise.
+- Stories without qualifying text omit individual reading-time boilerplate and are counted in the expandable diagnostics summary.

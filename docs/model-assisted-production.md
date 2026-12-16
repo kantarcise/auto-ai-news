@@ -116,3 +116,23 @@ For a local Clef-only comparison, run the existing `scripts.production_model_rep
 Each accepted excerpt goes through an English rendering request on Workers AI, regardless of its source language. The renderer receives the verified source sentence and a bounded window of neighboring article text and produces one standalone English sentence. The workflow checks that the result is printable Unicode, preserves the order, signs, and recognized units of every measurement in the source sentence, and grounds any added numbers in the neighboring context. A separate request checks the candidate against the original sentence, nearby text, and headline. It requires a complete English sentence, a fact central to the story, and enough context to interpret its units, workload, comparisons, and qualifiers. Both checks must pass. These checks reduce errors and still benefit from editorial review. A ceiling of 25 consecutively copied words applies even when punctuation changes. Unchanged wording can pass through as a quote, and changed wording appears as “English rendering” without quote marks.
 
 The process can make one rendering and one verification request per excerpt, up to 15 of each per run. It logs attempts, checks, changed renderings, and skipped details. Both calls share the account allowance. An invalid or failed rendering skips that detail so the report can still include other successful results.
+
+## v2 Briefing Pipeline & Rollout Kill-Switches
+
+After Clef selection and Clairic enrichment, the daily workflow runs `python -m scripts.render_briefing` on the sanitized `briefing.json` intermediate contract (`docs/briefing-schema.md`). The renderer orchestrates:
+
+1. `scripts/reading_time.py` — computes reading times from captured article evidence (`~N min (extracted body)` or `~N+ min (partial body)`) and omits unavailable boilerplate from cards.
+2. `scripts/title_gloss.py` — adds capped (`MAX_DAILY_GLOSSES = 5`), number-verified English glosses for non-English titles when `REPORT_TITLE_GLOSS=on`.
+3. `scripts/daily_pulse.py` — computes the deterministic Daily AI Pulse header (`Major Launch Day`, `Engineering-Heavy Day`, `Quiet Day`, or `Steady Briefing`) and top-5 reading time lower bounds.
+4. `scripts/daily_insights.py` — generates a 2–5 bullet grounded "Today's Key Shifts" executive digest with clickable `[#N]` citations when `REPORT_INSIGHTS=on` (silently omitted on `<3` stories, rules fallback, or validation/provider failure).
+5. `scripts/briefing_layout.py` — organizes stories into 4 pillars with conservative same-day availability rollups when `REPORT_LAYOUT=pillars` (or renders a flat numbered list when `REPORT_LAYOUT=flat`).
+6. `scripts/weekly_vitals.py` — appends a collapsible 7-Day AI Vitals section when `REPORT_VITALS=on`.
+
+Independent repository variables allow instant per-feature rollback without editing code:
+
+- `REPORT_LAYOUT`: `pillars` (default) or `flat`
+- `REPORT_INSIGHTS`: `on` (default) or `off`
+- `REPORT_VITALS`: `on` (default) or `off`
+- `REPORT_TITLE_GLOSS`: `on` (default) or `off`
+
+The `Render v2 briefing` workflow step runs with `continue-on-error: true` and writes to a separate output file before replacing `daily-ai-news.md`, so any unexpected renderer error preserves the already-valid flat report with Clairic excerpts and intact publication receipts.
