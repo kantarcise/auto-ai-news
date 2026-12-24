@@ -209,10 +209,29 @@ class ShadowClefEvalTests(unittest.TestCase):
         self.assertEqual(res_fb["status"], "skipped")
         self.assertEqual(res_fb["reason"], "production_not_model_assisted")
 
-    def test_validation_rejects_malformed_or_mismatched_inputs(self):
+    def test_validation_rejects_malformed_missing_id_or_mismatched_inputs(self):
         value = snapshot([row(0)])
         with self.assertRaises(TypeError):
             shadow.run_shadow_eval(value, ["not-a-dict"], shadow_model="clef-2")
+
+        missing_id = _production_status(
+            value, model="@cf/cloudflare/clef", selected_indices=(0,)
+        )
+        del missing_id["decisions"][0]["id"]
+        with self.assertRaises(ValueError):
+            shadow.run_shadow_eval(value, missing_id, shadow_model="clef-2")
+
+        dup_id = _production_status(
+            snapshot([row(0), row(1)]),
+            model="@cf/cloudflare/clef",
+            selected_indices=(0, 1),
+        )
+        dup_id["decisions"][1]["id"] = dup_id["decisions"][0]["id"]
+        dup_id["decisions"][1]["url"] = dup_id["decisions"][0]["url"]
+        with self.assertRaises(ValueError):
+            shadow.run_shadow_eval(
+                snapshot([row(0), row(1)]), dup_id, shadow_model="clef-2"
+            )
 
         mismatched = _production_status(
             value, model="@cf/cloudflare/clef", selected_indices=(0,)
@@ -220,6 +239,42 @@ class ShadowClefEvalTests(unittest.TestCase):
         mismatched["decisions"][0]["url"] = "https://example.com/different"
         with self.assertRaises(ValueError):
             shadow.run_shadow_eval(value, mismatched, shadow_model="clef-2")
+
+    def test_frozen_link_outcomes_prevent_duplicate_supplemental_fetches(self):
+        value = snapshot([row(0), row(1, admit=False), row(2, admit=False)])
+        # Remove URLs 1 and 2 from the baseline capture link_outcomes so both
+        # are supplemental URLs requiring live checks if not frozen.
+        value["link_outcomes"].pop("https://example.com/1", None)
+        value["link_outcomes"].pop("https://example.com/2", None)
+        prod_status = _production_status(
+            value, model="@cf/cloudflare/clef", selected_indices=(0, 1)
+        )
+        checked = []
+
+        def fake_check(url):
+            checked.append(url)
+            return True, ""
+
+        # Production checked URL 1 already; shadow admits both 1 and 2.
+        frozen_links = {
+            **value["link_outcomes"],
+            "https://example.com/1": {"accessible": True, "reason": ""},
+        }
+        shadow_provider = Provider(model="@cf/cloudflare/clef-2")
+        with patch.object(
+            shadow.comparison.report, "check_url_accessible", side_effect=fake_check
+        ):
+            evaluation = shadow.run_shadow_eval(
+                value,
+                prod_status,
+                shadow_model="clef-2",
+                provider=shadow_provider,
+                fetch_missing_links=True,
+                frozen_links=frozen_links,
+            )
+        self.assertEqual(evaluation["status"], "complete")
+        # Shared supplemental URL 1 is reused; only challenger-only URL 2 is checked.
+        self.assertEqual(checked, ["https://example.com/2"])
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

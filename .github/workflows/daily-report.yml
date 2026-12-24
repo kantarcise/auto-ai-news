@@ -101,7 +101,8 @@ jobs:
             --model "$REPORT_ASSESSMENT_MODEL" \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
             --status-output "$RUNNER_TEMP/model-status/status.json" \
-            --briefing-output "$RUNNER_TEMP/briefing.json"
+            --briefing-output "$RUNNER_TEMP/briefing.json" \
+            --link-outcomes-output "$RUNNER_TEMP/model-link-outcomes.json"
 
       - name: Recover rules report after failed or timed-out optional stage
         if: steps.selection.outcome != 'success'
@@ -111,7 +112,8 @@ jobs:
             --force-fallback \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
             --status-output "$RUNNER_TEMP/model-status/status.json" \
-            --briefing-output "$RUNNER_TEMP/briefing.json"
+            --briefing-output "$RUNNER_TEMP/briefing.json" \
+            --link-outcomes-output "$RUNNER_TEMP/model-link-outcomes.json"
 
       - name: Save selection status without article text or credentials
         continue-on-error: true
@@ -195,12 +197,17 @@ jobs:
               ;;
           esac
           echo "model=$REPORT_SHADOW_MODEL" >> "$GITHUB_OUTPUT"
+          link_args=()
+          if [ -f "$RUNNER_TEMP/model-link-outcomes.json" ]; then
+            link_args=(--link-outcomes "$RUNNER_TEMP/model-link-outcomes.json")
+          fi
           set +e
           python -m scripts.shadow_clef_eval \
             --snapshot "$RUNNER_TEMP/model-capture.json" \
             --production-status "$RUNNER_TEMP/model-status/status.json" \
             --shadow-model "$REPORT_SHADOW_MODEL" \
             --fetch-missing-links \
+            "${link_args[@]}" \
             --output-dir "$RUNNER_TEMP/shadow-eval"
           status=$?
           set -e

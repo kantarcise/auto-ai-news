@@ -65,6 +65,7 @@ def _validate_inputs(snapshot, production_status):
     for item in selected:
         if not isinstance(item, dict) or not isinstance(item.get("url"), str):
             raise TypeError("selected_articles entries must be dicts with url strings")
+    seen_ids = set()
     for decision in decisions:
         if not isinstance(decision, dict) or not isinstance(decision.get("url"), str):
             raise TypeError("decision entries must be dicts with url strings")
@@ -72,11 +73,13 @@ def _validate_inputs(snapshot, production_status):
         if answers is not None and not isinstance(answers, dict):
             raise TypeError("decision.answers must be a dict or null")
         idx = decision.get("id")
-        if idx is not None:
-            if type(idx) is not int or not (0 <= idx < len(collection)):
-                raise ValueError("decision.id does not match snapshot.collection")
-            if collection[idx].get("url") != decision["url"]:
-                raise ValueError("decision url does not match snapshot.collection")
+        if type(idx) is not int or not (0 <= idx < len(collection)):
+            raise ValueError("decision.id must be a valid integer candidate index")
+        if idx in seen_ids:
+            raise ValueError("decision.id values must be unique")
+        seen_ids.add(idx)
+        if collection[idx].get("url") != decision["url"]:
+            raise ValueError("decision url does not match snapshot.collection")
 
 
 def run_shadow_eval(
