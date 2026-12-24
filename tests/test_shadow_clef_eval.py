@@ -18,6 +18,7 @@ def _production_status(
     model="@cf/cloudflare/clef",
     selected_indices=(0, 2),
     answer_overrides=None,
+    failure=None,
 ):
     overrides = answer_overrides or {}
     collection = value["collection"]
@@ -69,7 +70,7 @@ def _production_status(
         "selection": selection,
         "policy": "content-shadow-v1",
         "model": model,
-        "failure": None,
+        "failure": failure,
         "runtime_seconds": 12.34,
         "usage": {
             "new_assessment_attempts": len(collection),
@@ -91,11 +92,11 @@ def _production_status(
 
 
 class ShadowClefEvalTests(unittest.TestCase):
-    def test_shadow_eval_reuses_prod_status_and_reports_diffs(self):
+    def test_shadow_eval_reuses_prod_status_escapes_and_sanitizes(self):
         value = snapshot(
             [
-                row(0, title="AI [system] <v1>"),
-                row(1, title="Borderline story", admit=False),
+                row(0, title="Shared AI story"),
+                row(1, title="Borderline [system] <v1>", admit=False),
                 row(2, title="Another story"),
             ]
         )
@@ -120,11 +121,12 @@ class ShadowClefEvalTests(unittest.TestCase):
         markdown = shadow.render_shadow_diff(evaluation, snapshot=value)
         self.assertIn("prod `clef` vs shadow `clef-2`", markdown)
         self.assertIn("Stories added by shadow `clef-2` (1)", markdown)
-        self.assertIn("Borderline story", markdown)
+        self.assertIn(r"Borderline \[system\] &lt;v1&gt;", markdown)
+        self.assertNotIn("<v1>", markdown)
         self.assertIn("Stories removed compared to prod `clef` (1)", markdown)
         self.assertIn("Another story", markdown)
         self.assertIn("Per-article label or admission differences (2)", markdown)
-        self.assertNotIn("<v1>", markdown)
+        self.assertNotIn("Synthetic AI measurements", markdown)
 
         summary = shadow.build_sanitized_summary(evaluation, snapshot=value)
         self.assertEqual(summary["overlap_count"], 1)
@@ -132,6 +134,58 @@ class ShadowClefEvalTests(unittest.TestCase):
         self.assertEqual(len(summary["removed_urls"]), 1)
         self.assertEqual(summary["label_or_admission_diff_count"], 2)
         self.assertNotIn("Synthetic AI measurements", json.dumps(summary))
+
+    def test_incomplete_shadow_run_suppresses_comparison_metrics(self):
+        value = snapshot([row(0), row(1, admit=False), row(2)])
+        prod_status = _production_status(
+            value, model="@cf/cloudflare/clef", selected_indices=(0, 2)
+        )
+        failing_provider = Provider(fail_after=1, model="@cf/cloudflare/clef-2")
+        evaluation = shadow.run_shadow_eval(
+            value,
+            prod_status,
+            shadow_model="clef-2",
+            provider=failing_provider,
+        )
+        self.assertEqual(evaluation["status"], "unavailable")
+        markdown = shadow.render_shadow_diff(evaluation, snapshot=value)
+        self.assertIn("Shadow Failure", markdown)
+        self.assertIn("Shadow run incomplete", markdown)
+        self.assertNotIn("Stories added by shadow", markdown)
+
+        summary = shadow.build_sanitized_summary(evaluation, snapshot=value)
+        self.assertEqual(summary["status"], "unavailable")
+        self.assertIsNone(summary["shadow"]["selected_count"])
+        self.assertEqual(summary["shadow"]["selected_urls"], [])
+        self.assertIsNone(summary["overlap_count"])
+        self.assertEqual(summary["added_urls"], [])
+        self.assertEqual(summary["removed_urls"], [])
+        self.assertIsNone(summary["label_or_admission_diff_count"])
+
+    def test_duplicate_urls_are_keyed_by_candidate_id(self):
+        shared_url = "https://example.com/shared"
+        first = row(0, title="First copy", admit=True)
+        second = row(1, title="Second copy", admit=False)
+        first["url"] = shared_url
+        first["comparison_candidate"]["canonical_url"] = shared_url
+        second["url"] = shared_url
+        second["comparison_candidate"]["canonical_url"] = shared_url
+        value = snapshot([first, second])
+        prod_status = _production_status(
+            value, model="@cf/cloudflare/clef", selected_indices=(0,)
+        )
+        shadow_provider = Provider(
+            {
+                "First copy": AssessmentAnswers("no", "no", "opinion or discussion"),
+                "Second copy": AssessmentAnswers("yes", "yes", "technical explanation"),
+            },
+            model="@cf/cloudflare/clef-2",
+        )
+        evaluation = shadow.run_shadow_eval(
+            value, prod_status, shadow_model="clef-2", provider=shadow_provider
+        )
+        summary = shadow.build_sanitized_summary(evaluation, snapshot=value)
+        self.assertEqual(summary["label_or_admission_diff_count"], 2)
 
     def test_shadow_eval_skips_when_same_model_or_rules_fallback(self):
         value = snapshot([row(0)])
@@ -141,6 +195,12 @@ class ShadowClefEvalTests(unittest.TestCase):
         res_same = shadow.run_shadow_eval(value, same, shadow_model="clef-2")
         self.assertEqual(res_same["status"], "skipped")
         self.assertEqual(res_same["reason"], "same_model_as_production")
+        md_same = shadow.render_shadow_diff(res_same, snapshot=value)
+        self.assertIn("Production selection:** `model-assisted`", md_same)
+        self.assertIn("Production model:** `clef-2`", md_same)
+        sum_same = shadow.build_sanitized_summary(res_same, snapshot=value)
+        self.assertEqual(sum_same["production_selection"], "model-assisted")
+        self.assertEqual(sum_same["production_model"], "clef-2")
 
         fallback = _production_status(
             value, selection="rules-fallback", selected_indices=(0,)
@@ -148,6 +208,41 @@ class ShadowClefEvalTests(unittest.TestCase):
         res_fb = shadow.run_shadow_eval(value, fallback, shadow_model="clef-2")
         self.assertEqual(res_fb["status"], "skipped")
         self.assertEqual(res_fb["reason"], "production_not_model_assisted")
+
+    def test_validation_rejects_malformed_or_mismatched_inputs(self):
+        value = snapshot([row(0)])
+        with self.assertRaises(TypeError):
+            shadow.run_shadow_eval(value, ["not-a-dict"], shadow_model="clef-2")
+
+        mismatched = _production_status(
+            value, model="@cf/cloudflare/clef", selected_indices=(0,)
+        )
+        mismatched["decisions"][0]["url"] = "https://example.com/different"
+        with self.assertRaises(ValueError):
+            shadow.run_shadow_eval(value, mismatched, shadow_model="clef-2")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            snap_path = root / "capture.json"
+            snap_path.write_text(json.dumps(value), encoding="utf-8")
+            bad_status = root / "bad.json"
+            bad_status.write_text("[]", encoding="utf-8")
+            out_dir = root / "out"
+            with self.assertRaises(SystemExit) as ctx:
+                shadow.main(
+                    [
+                        "--snapshot",
+                        str(snap_path),
+                        "--production-status",
+                        str(bad_status),
+                        "--shadow-model",
+                        "clef-2",
+                        "--output-dir",
+                        str(out_dir),
+                    ]
+                )
+            self.assertEqual(ctx.exception.code, 2)
+            self.assertFalse(out_dir.exists())
 
     def test_cli_invokes_only_one_provider_and_writes_outputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -186,6 +281,26 @@ class ShadowClefEvalTests(unittest.TestCase):
             self.assertEqual(factory.call_args.kwargs["model"], "@cf/cloudflare/clef-2")
             self.assertTrue((out_dir / "diff.md").exists())
             self.assertTrue((out_dir / "summary.json").exists())
+
+            # Failing shadow provider returns exit code 1.
+            fail_out = root / "shadow-fail"
+            failing = Provider(fail_after=1, model="@cf/cloudflare/clef-2")
+            with patch.object(
+                shadow.comparison, "LazyCloudflare", return_value=failing
+            ):
+                fail_code = shadow.main(
+                    [
+                        "--snapshot",
+                        str(snap_path),
+                        "--production-status",
+                        str(status_path),
+                        "--shadow-model",
+                        "clef-2",
+                        "--output-dir",
+                        str(fail_out),
+                    ]
+                )
+            self.assertEqual(fail_code, 1)
 
 
 if __name__ == "__main__":
