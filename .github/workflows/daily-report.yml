@@ -18,6 +18,7 @@ env:
   REPORT_INSIGHTS: ${{ vars.REPORT_INSIGHTS || 'on' }}
   REPORT_VITALS: ${{ vars.REPORT_VITALS || 'on' }}
   REPORT_TITLE_GLOSS: ${{ vars.REPORT_TITLE_GLOSS || 'on' }}
+  REPORT_SHADOW_MODEL: ${{ vars.REPORT_SHADOW_MODEL || '' }}
 
 jobs:
   generate:
@@ -176,3 +177,36 @@ jobs:
               --target "$GITHUB_SHA" \
               --latest
           fi
+
+      - name: Shadow-evaluate challenger Clef model
+        id: shadow
+        if: env.REPORT_SELECTION_MODE == 'model-assisted' && env.REPORT_SHADOW_MODEL != '' && steps.selection.outcome == 'success'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set +e
+          python -m scripts.shadow_clef_eval \
+            --snapshot "$RUNNER_TEMP/model-capture.json" \
+            --production-status "$RUNNER_TEMP/model-status/status.json" \
+            --shadow-model "$REPORT_SHADOW_MODEL" \
+            --fetch-missing-links \
+            --output-dir "$RUNNER_TEMP/shadow-eval"
+          status=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/shadow-eval/diff.md" ]; then
+            cat "$RUNNER_TEMP/shadow-eval/diff.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload sanitized shadow comparison artifact
+        if: env.REPORT_SELECTION_MODE == 'model-assisted' && env.REPORT_SHADOW_MODEL != '' && steps.selection.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: clef-shadow-${{ vars.REPORT_SHADOW_MODEL }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shadow-eval/
+          retention-days: 30
+          if-no-files-found: ignore
