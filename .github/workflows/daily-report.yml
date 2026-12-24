@@ -18,6 +18,7 @@ env:
   REPORT_INSIGHTS: ${{ vars.REPORT_INSIGHTS || 'on' }}
   REPORT_VITALS: ${{ vars.REPORT_VITALS || 'on' }}
   REPORT_TITLE_GLOSS: ${{ vars.REPORT_TITLE_GLOSS || 'on' }}
+  REPORT_SHADOW_MODEL: ${{ vars.REPORT_SHADOW_MODEL || '' }}
 
 jobs:
   generate:
@@ -100,7 +101,8 @@ jobs:
             --model "$REPORT_ASSESSMENT_MODEL" \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
             --status-output "$RUNNER_TEMP/model-status/status.json" \
-            --briefing-output "$RUNNER_TEMP/briefing.json"
+            --briefing-output "$RUNNER_TEMP/briefing.json" \
+            --link-outcomes-output "$RUNNER_TEMP/model-link-outcomes.json"
 
       - name: Recover rules report after failed or timed-out optional stage
         if: steps.selection.outcome != 'success'
@@ -110,7 +112,8 @@ jobs:
             --force-fallback \
             --output "$RUNNER_TEMP/daily-ai-news.md" \
             --status-output "$RUNNER_TEMP/model-status/status.json" \
-            --briefing-output "$RUNNER_TEMP/briefing.json"
+            --briefing-output "$RUNNER_TEMP/briefing.json" \
+            --link-outcomes-output "$RUNNER_TEMP/model-link-outcomes.json"
 
       - name: Save selection status without article text or credentials
         continue-on-error: true
@@ -176,3 +179,50 @@ jobs:
               --target "$GITHUB_SHA" \
               --latest
           fi
+
+      - name: Shadow-evaluate challenger Clef model
+        id: shadow
+        if: env.REPORT_SELECTION_MODE == 'model-assisted' && env.REPORT_SHADOW_MODEL != '' && env.REPORT_SHADOW_MODEL != 'off' && steps.selection.outcome == 'success'
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          case "$REPORT_SHADOW_MODEL" in
+            clef|clef-2|clef-flash) ;;
+            *)
+              echo "::warning::Invalid REPORT_SHADOW_MODEL; expected clef, clef-2, clef-flash, or off."
+              exit 0
+              ;;
+          esac
+          echo "model=$REPORT_SHADOW_MODEL" >> "$GITHUB_OUTPUT"
+          link_args=()
+          if [ -f "$RUNNER_TEMP/model-link-outcomes.json" ]; then
+            link_args=(--link-outcomes "$RUNNER_TEMP/model-link-outcomes.json")
+          fi
+          set +e
+          python -m scripts.shadow_clef_eval \
+            --snapshot "$RUNNER_TEMP/model-capture.json" \
+            --production-status "$RUNNER_TEMP/model-status/status.json" \
+            --shadow-model "$REPORT_SHADOW_MODEL" \
+            --fetch-missing-links \
+            "${link_args[@]}" \
+            --output-dir "$RUNNER_TEMP/shadow-eval"
+          status=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/shadow-eval/diff.md" ]; then
+            cat "$RUNNER_TEMP/shadow-eval/diff.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "has_output=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+
+      - name: Upload sanitized shadow comparison artifact
+        if: steps.shadow.outputs.has_output == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: clef-shadow-${{ steps.shadow.outputs.model }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/shadow-eval/
+          retention-days: 30
+          if-no-files-found: ignore

@@ -24,7 +24,7 @@ def rules_fallback(text):
     )
 
 
-def select_report_with_briefing(
+def select_report_with_details(
     baseline, snapshot=None, *, mode="model-assisted", provider=None, model=MODEL
 ):
     if mode not in {"rules", "model-assisted"}:
@@ -34,6 +34,7 @@ def select_report_with_briefing(
             baseline,
             {"selection": "rules", "failure": None},
             briefing_schema.build_minimal_briefing(baseline, selection="rules"),
+            {},
         )
     try:
         result = comparison.compare(
@@ -118,7 +119,7 @@ def select_report_with_briefing(
                 briefing = briefing_schema.build_minimal_briefing(
                     baseline, selection="rules-fallback"
                 )
-            return rules_fallback(baseline), status, briefing
+            return rules_fallback(baseline), status, briefing, {}
         text = result["candidate_report"]
         receipt_urls = None
         if history is not None:
@@ -150,7 +151,7 @@ def select_report_with_briefing(
                 model=model,
                 policy=comparison.POLICY_VERSION,
             )
-        return text, status, briefing
+        return text, status, briefing, result.get("link_outcomes") or {}
     except (AssessmentError, ValueError, TypeError, KeyError, OSError, RuntimeError):
         # A failed comparison must not prevent publishing the already generated
         # rules report. Never log exception text: it may contain external input.
@@ -163,7 +164,17 @@ def select_report_with_briefing(
             briefing_schema.build_minimal_briefing(
                 baseline, selection="rules-fallback"
             ),
+            {},
         )
+
+
+def select_report_with_briefing(
+    baseline, snapshot=None, *, mode="model-assisted", provider=None, model=MODEL
+):
+    text, status, briefing, _ = select_report_with_details(
+        baseline, snapshot, mode=mode, provider=provider, model=model
+    )
+    return text, status, briefing
 
 
 def select_report(
@@ -182,6 +193,7 @@ def main(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--status-output", required=True, type=Path)
     parser.add_argument("--briefing-output", type=Path)
+    parser.add_argument("--link-outcomes-output", type=Path)
     parser.add_argument(
         "--mode", choices=("rules", "model-assisted"), default="model-assisted"
     )
@@ -194,9 +206,12 @@ def main(argv=None):
     outputs = [args.output.resolve(), args.status_output.resolve()]
     if args.briefing_output:
         outputs.append(args.briefing_output.resolve())
+    if args.link_outcomes_output:
+        outputs.append(args.link_outcomes_output.resolve())
     if any(out in inputs for out in outputs) or len(set(outputs)) != len(outputs):
         parser.error("Outputs must differ from inputs and each other")
     baseline = args.baseline_report.read_text(encoding="utf-8")
+    link_outcomes = {}
     if args.force_fallback:
         text = rules_fallback(baseline)
         status = {
@@ -213,7 +228,7 @@ def main(argv=None):
                 snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
             except (OSError, ValueError, AttributeError):
                 pass
-        text, status, briefing = select_report_with_briefing(
+        text, status, briefing, link_outcomes = select_report_with_details(
             baseline,
             snapshot,
             mode=args.mode,
@@ -231,6 +246,10 @@ def main(argv=None):
     args.status_output.write_text(json.dumps(status, indent=2) + "\n", encoding="utf-8")
     if args.briefing_output:
         briefing_schema.write_briefing(args.briefing_output, briefing)
+    if args.link_outcomes_output:
+        args.link_outcomes_output.write_text(
+            json.dumps(link_outcomes, indent=2) + "\n", encoding="utf-8"
+        )
     print(json.dumps(status))
     if status["selection"] == "rules-fallback":
         print(
